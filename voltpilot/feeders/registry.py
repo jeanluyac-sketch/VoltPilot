@@ -1,13 +1,24 @@
-"""Feeder registry and metadata for built-in OpenDSS test circuits."""
+"""Feeder registry, metadata, and sandboxed custom OpenDSS `.dss` loader."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
+import threading
 from typing import Any
 
 
 FEEDERS_DIR = Path(__file__).parent
+_REGISTRY_LOCK = threading.RLock()
+
+_VALID_FEEDER_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{2,39}$")
+_FORBIDDEN_DSS_CMD = re.compile(
+    r"^\s*(?:system|doscmd|plot|show|export|save|fileedit|close|set\s+datapath)\b",
+    re.IGNORECASE,
+)
+_REDIRECT_CMD = re.compile(r"^\s*(?:redirect|compile)\s+(.+?)\s*$", re.IGNORECASE)
+_MAX_DSS_BYTES = 2 * 1024 * 1024  # 2 MB per file
 
 
 @dataclass(frozen=True)
@@ -24,6 +35,7 @@ class FeederSpec:
     description: str
     recommended_der_buses: tuple[str, ...]
     source_citation: str
+    is_custom: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -38,8 +50,11 @@ class FeederSpec:
             "description": self.description,
             "recommended_der_buses": list(self.recommended_der_buses),
             "source_citation": self.source_citation,
+            "is_custom": self.is_custom,
         }
 
+
+BUILTIN_FEEDER_IDS: frozenset[str] = frozenset({"cn_10kv_demo", "ieee13", "ieee34", "ieee123"})
 
 FEEDER_REGISTRY: dict[str, FeederSpec] = {
     "cn_10kv_demo": FeederSpec(
@@ -101,12 +116,110 @@ FEEDER_REGISTRY: dict[str, FeederSpec] = {
 }
 
 
+def validate_dss_script(content: str, filename: str = "master.dss") -> None:
+    """Sandbox validator blocking unsafe OpenDSS shell/file-escape directives in uploaded scripts."""
+    raw_bytes = content.encode("utf-8", errors="ignore")
+    if len(raw_bytes) > _MAX_DSS_BYTES:
+        raise ValueError(f"DSS 文件 '{filename}' 超过 2 MB 安全上限。")
+
+    for line_no, raw_line in enumerate(content.splitlines(), start=1):
+        # Strip inline OpenDSS comments (! or //)
+        line = raw_line.split("!", 1)[0].split("//", 1)[0].strip()
+        if not line:
+            continue
+        if _FORBIDDEN_DSS_CMD.match(line):
+            raise ValueError(
+                f"安全护栏拦截：文件 '{filename}' 第 {line_no} 行包含禁止的 OpenDSS 系统/文件指令（{line[:40]}）。"
+            )
+        m = _REDIRECT_CMD.match(line)
+        if m:
+            target = m.group(1).strip().strip('"').strip("'")
+            # Strip trailing inline arguments if any
+            target = target.split()[0]
+            if (
+                ".." in target
+                or target.startswith(("/", "\\"))
+                or re.match(r"^[A-Za-z]:", target)
+            ):
+                raise ValueError(
+                    f"安全护栏拦截：文件 '{filename}' 第 {line_no} 行包含越界路径引用 '{target}'，仅允许同目录相对文件名。"
+                )
+
+
+def register_custom_feeder(
+    feeder_id: str,
+    master_dss_content: str,
+    staging_root: Path,
+    *,
+    name: str | None = None,
+    nominal_kv: float = 10.0,
+    frequency_hz: float = 50.0,
+    substation_rated_kva: float = 5000.0,
+    default_standard: str = "cn_dlt2041_2025",
+    extra_files: dict[str, str] | None = None,
+    recommended_der_buses: tuple[str, ...] = (),
+) -> FeederSpec:
+    """Validate, stage, and register a user-supplied custom OpenDSS feeder."""
+    fid = feeder_id.strip().lower()
+    if not _VALID_FEEDER_ID.match(fid):
+        raise ValueError(f"非法 feeder_id '{feeder_id}'，需为 3–40 位字母/数字/下划线/短横线。")
+    if fid in BUILTIN_FEEDER_IDS:
+        raise ValueError(f"feeder_id '{fid}' 与内置标准算例重名，请使用其他名称（例如 custom_10kv）。")
+    if nominal_kv <= 0 or substation_rated_kva <= 0:
+        raise ValueError("nominal_kv 与 substation_rated_kva 必须大于 0。")
+
+    validate_dss_script(master_dss_content, "master.dss")
+    cleaned_extras: dict[str, str] = {}
+    for fname, fcontent in (extra_files or {}).items():
+        safe_name = Path(fname).name
+        if safe_name != fname or ".." in fname:
+            raise ValueError(f"附属文件名 '{fname}' 非法，仅允许纯文件名。")
+        validate_dss_script(fcontent, safe_name)
+        cleaned_extras[safe_name] = fcontent
+
+    feeder_dir = (staging_root / fid).resolve()
+    feeder_dir.mkdir(parents=True, exist_ok=True)
+    master_path = feeder_dir / "master.dss"
+    master_path.write_text(master_dss_content, encoding="utf-8")
+    for safe_name, fcontent in cleaned_extras.items():
+        (feeder_dir / safe_name).write_text(fcontent, encoding="utf-8")
+
+    spec = FeederSpec(
+        id=fid,
+        name=name or f"自定义配电馈线 ({fid})",
+        name_en=name or f"Custom Distribution Feeder ({fid})",
+        nominal_kv=float(nominal_kv),
+        frequency_hz=float(frequency_hz),
+        substation_rated_kva=float(substation_rated_kva),
+        region_hint="CN" if default_standard.startswith("cn_") else "US",
+        default_standard=default_standard,
+        master_dss=master_path,
+        description=f"用户上传的自定义 OpenDSS 配电网模型（{nominal_kv} kV，参考容量 {substation_rated_kva:.0f} kVA）。",
+        recommended_der_buses=tuple(recommended_der_buses),
+        source_citation="User-supplied custom OpenDSS feeder (sandbox-validated).",
+        is_custom=True,
+    )
+    with _REGISTRY_LOCK:
+        FEEDER_REGISTRY[fid] = spec
+    return spec
+
+
+def unregister_custom_feeder(feeder_id: str) -> None:
+    key = feeder_id.strip().lower()
+    if key in BUILTIN_FEEDER_IDS:
+        return
+    with _REGISTRY_LOCK:
+        FEEDER_REGISTRY.pop(key, None)
+
+
 def list_feeders() -> list[str]:
-    return list(FEEDER_REGISTRY.keys())
+    with _REGISTRY_LOCK:
+        return list(FEEDER_REGISTRY.keys())
 
 
 def get_feeder_spec(feeder_id: str) -> FeederSpec:
     key = feeder_id.strip().lower()
-    if key not in FEEDER_REGISTRY:
-        raise ValueError(f"Unknown feeder_id '{feeder_id}'. Available feeders: {list_feeders()}")
-    return FEEDER_REGISTRY[key]
+    with _REGISTRY_LOCK:
+        if key not in FEEDER_REGISTRY:
+            raise ValueError(f"Unknown feeder_id '{feeder_id}'. Available feeders: {list(FEEDER_REGISTRY.keys())}")
+        return FEEDER_REGISTRY[key]

@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "voltpilot"
-version = "0.1.0"
+version = "0.2.0"
 description = "Physics-Grounded AI Copilot & MCP Workbench for Distribution Grid DER Hosting Capacity & Voltage Governance"
 readme = "README.md"
 license = { text = "MIT" }

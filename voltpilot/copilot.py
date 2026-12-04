@@ -15,6 +15,40 @@ from voltpilot.service import VoltPilotService
 from voltpilot.standards import list_standard_profiles
 
 
+MODEL_PROVIDER_PRESETS: dict[str, dict[str, str]] = {
+    "DeepSeek (V4.1 Flash / Pro)": {
+        "base_url": "https://api.deepseek.com",
+        "default_model": "deepseek-flash",
+        "env_var": "DEEPSEEK_API_KEY",
+    },
+    "智谱 GLM (ZhipuAI BigModel)": {
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "default_model": "glm-4-flash",
+        "env_var": "ZHIPU_API_KEY",
+    },
+    "通义千问 Qwen (DashScope)": {
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "default_model": "qwen-plus",
+        "env_var": "DASHSCOPE_API_KEY",
+    },
+    "火山豆包 Doubao (Volcengine Ark)": {
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "default_model": "doubao-1-5-pro-32k-250115",
+        "env_var": "ARK_API_KEY",
+    },
+    "OpenAI": {
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini",
+        "env_var": "OPENAI_API_KEY",
+    },
+    "自定义兼容接口": {
+        "base_url": "https://api.deepseek.com",
+        "default_model": "deepseek-flash",
+        "env_var": "OPENAI_API_KEY",
+    },
+}
+
+
 SYSTEM_PROMPT = """你是 VoltPilot 配电网物理仿真与承载力治理 AI Copilot。
 
 你必须严格遵守以下工程安全铁律（No-Simulation-No-Issuance）：
@@ -38,8 +72,8 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "properties": {
                     "feeder_id": {
                         "type": "string",
-                        "enum": ["cn_10kv_demo", "ieee13", "ieee34", "ieee123"],
                         "default": "cn_10kv_demo",
+                        "description": "Built-in feeder ID (cn_10kv_demo, ieee13, ieee34, ieee123) or a registered custom feeder ID.",
                     }
                 },
                 "required": ["feeder_id"],
@@ -135,16 +169,17 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "plot_grid_diagnostics",
-            "description": "根据已核验的 run_ids 渲染沿线电压剖面图(voltage_profile)、治理对比图(mitigation_compare)或承载力曲线(hosting_curve)。",
+            "description": "根据已核验的 run_ids 或 qsts_id 渲染沿线电压剖面图(voltage_profile)、治理对比图(mitigation_compare)、承载力曲线(hosting_curve)或24h时序图(qsts_24h)。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "run_ids": {"type": "array", "items": {"type": "string"}},
                     "plot_type": {
                         "type": "string",
-                        "enum": ["voltage_profile", "mitigation_compare", "hosting_curve"],
+                        "enum": ["voltage_profile", "mitigation_compare", "hosting_curve", "qsts_24h"],
                         "default": "voltage_profile",
                     },
+                    "qsts_id": {"type": "string"},
                 },
                 "required": ["plot_type"],
             },
@@ -167,11 +202,69 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_qsts_24h",
+            "description": "运行 24 小时典型日准稳态时序仿真（QSTS），评估昼间光伏过电压、晚峰充电桩低电压及储能日内协同吸纳/放电效果。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "feeder_id": {"type": "string", "default": "cn_10kv_demo"},
+                    "standard_profile": {
+                        "type": "string",
+                        "enum": ["cn_dlt2041_2025", "cn_dlt2041_2019", "us_ansi_c84_1"],
+                        "default": "cn_dlt2041_2025",
+                    },
+                    "load_profile": {
+                        "type": "string",
+                        "enum": ["cn_mixed_typical", "cn_residential_summer", "cn_commercial_industrial"],
+                        "default": "cn_mixed_typical",
+                    },
+                    "pv_bus": {"type": "string"},
+                    "pv_kw": {"type": "number", "default": 0.0},
+                    "pv_profile": {"type": "string", "enum": ["clear_sky", "partly_cloudy"], "default": "clear_sky"},
+                    "ev_bus": {"type": "string"},
+                    "ev_kw": {"type": "number", "default": 0.0},
+                    "ev_profile": {"type": "string", "enum": ["commuter_evening", "workday_daytime"], "default": "commuter_evening"},
+                    "bess_bus": {"type": "string"},
+                    "bess_kw": {"type": "number", "default": 0.0},
+                    "bess_kwh": {"type": "number"},
+                    "pv_volt_var_ratio": {"type": "number", "default": 0.0},
+                },
+                "required": ["feeder_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "estimate_bess_economics",
+            "description": "结合中国分省工商业 10 kV 两部制分时电价（浙江/广东/江苏/云南），测算配建储能的峰谷套利收益、需量电费节省、静态回收期与 10 年 IRR。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "bess_kw": {"type": "number"},
+                    "bess_kwh": {"type": "number"},
+                    "tariff_profile": {
+                        "type": "string",
+                        "enum": ["zhejiang_10kv", "guangdong_10kv", "jiangsu_10kv", "yunnan_10kv"],
+                        "default": "zhejiang_10kv",
+                    },
+                    "cycles_per_day": {"type": "integer"},
+                    "capex_cny_per_wh": {"type": "number", "default": 1.0},
+                    "demand_shave_kw": {"type": "number", "default": 0.0},
+                    "compare_all_provinces": {"type": "boolean", "default": False},
+                },
+                "required": ["bess_kw"],
+            },
+        },
+    },
 ]
 
 
 _TOOL_NAMES = frozenset(schema["function"]["name"] for schema in OPENAI_TOOL_SCHEMAS)
-_SIMULATION_TOOLS = {"run_power_flow", "evaluate_der_hosting"}
+_SIMULATION_TOOLS = {"run_power_flow", "evaluate_der_hosting", "run_qsts_24h"}
 _TERMINAL_ERRORS = {"INVALID_BUS", "PHASE_MISMATCH", "NON_CONVERGED", "INVALID_RUN_ID", "NO_SIMULATION_EVIDENCE"}
 _PROFILE_ID = re.compile(r"(?<![A-Za-z0-9_])(?:cn_dlt|us_ansi)[A-Za-z0-9_-]+", re.IGNORECASE)
 _NAMED_PROFILE = re.compile(r"""standard_profile["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)""", re.IGNORECASE)
@@ -234,11 +327,16 @@ class VoltPilotCopilot:
 
     @staticmethod
     def _compact_tool_payload(payload: dict[str, Any]) -> dict[str, Any]:
-        """Trim verbose arrays (e.g. 123-bus sample lists) before sending back to LLM context."""
+        """Trim verbose arrays (e.g. 123-bus sample lists or 24h tables) before sending back to LLM context."""
         out = dict(payload)
         data = dict(out.get("data", {}))
         if "hosting_curve" in data and len(data["hosting_curve"]) > 15:
             data["hosting_curve"] = data["hosting_curve"][::2]
+        if "hourly" in data and len(data["hourly"]) > 12:
+            # Keep every 2nd hour plus all non-GREEN violation hours for compact accuracy
+            kept = [r for r in data["hourly"] if r["hour"] % 2 == 0 or r["grade"] != "GREEN"]
+            data["hourly_compact"] = kept
+            del data["hourly"]
         if "all_bus_names" in data and len(data["all_bus_names"]) > 40:
             data["all_bus_names_preview"] = data["all_bus_names"][:40]
             data["all_bus_names_note"] = f"Total {len(data['all_bus_names'])} buses; showing first 40."

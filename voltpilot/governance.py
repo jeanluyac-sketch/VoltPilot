@@ -17,6 +17,75 @@ GRADE_RANK: dict[GradeLevel, int] = {
 }
 
 
+def _eval_single_der_point(
+    engine: OpenDSSEngine,
+    feeder_id: str,
+    standard: Any,
+    bus_name: str,
+    der_type: str,
+    kw_val: float,
+    phases: int,
+    node_phase: int | None,
+    load_scale: float,
+) -> RunSnapshot:
+    mods = (
+        [
+            DERModification(
+                bus=bus_name,
+                der_type=der_type,  # type: ignore[arg-type]
+                kw=kw_val,
+                phases=phases,
+                node_phase=node_phase,
+            )
+        ]
+        if kw_val > 0
+        else []
+    )
+    return engine.run_power_flow(
+        feeder_id=feeder_id,
+        standard_profile=standard,
+        load_scale=load_scale,
+        modifications=mods,
+        label=f"scan_{der_type}_{kw_val:.0f}kW@{bus_name}",
+        save_snapshot=False,
+    )
+
+
+def _binary_search_limit(
+    engine: OpenDSSEngine,
+    feeder_id: str,
+    standard: Any,
+    bus_name: str,
+    der_type: str,
+    phases: int,
+    node_phase: int | None,
+    load_scale: float,
+    lo_kw: float,
+    hi_kw: float,
+    allowed_grades: set[GradeLevel],
+    tol_kw: float = 1.0,
+    max_iter: int = 12,
+) -> tuple[float, str | None]:
+    """Refine hosting limit inside [lo_kw, hi_kw] to within tol_kw deterministically."""
+    best_ok = lo_kw
+    upper = hi_kw
+    bottleneck: str | None = None
+    for _ in range(max_iter):
+        if upper - best_ok <= tol_kw:
+            break
+        mid = round((best_ok + upper) / 2.0, 2)
+        snap = _eval_single_der_point(
+            engine, feeder_id, standard, bus_name, der_type, mid, phases, node_phase, load_scale
+        )
+        grade: GradeLevel = snap.compliance.grade if snap.compliance else "UNKNOWN"
+        if snap.converged and grade in allowed_grades:
+            best_ok = mid
+        else:
+            upper = mid
+            bottleneck = snap.compliance.dominant_bottleneck if snap.compliance else "non_converged"
+    return round(best_ok, 1), bottleneck
+
+
 def evaluate_der_hosting(
     engine: OpenDSSEngine,
     feeder_id: str,
@@ -29,8 +98,9 @@ def evaluate_der_hosting(
     node_phase: int | None = None,
     load_scale: float = 1.0,
     standard_profile: str = "cn_dlt2041_2025",
+    refine_boundary: bool = True,
 ) -> dict[str, Any]:
-    """Evaluate DER hosting capacity at a target bus: grade target_kw and scan Green/Yellow limits."""
+    """Evaluate DER hosting capacity at a target bus: grade target_kw and find exact Green/Yellow limits."""
     if der_type not in ("pv", "ev"):
         raise SimulationError(
             code="INVALID_DER_TYPE",
@@ -78,10 +148,12 @@ def evaluate_der_hosting(
             save_snapshot=True,
         )
 
-    # 3. Hosting capacity incremental sweep (lightweight, non-polluting to snapshot store)
+    # 3. Hosting capacity coarse sweep (for smooth curve plotting & bracket discovery)
     curve_points: list[dict[str, Any]] = []
     max_green_kw = 0.0
     max_yellow_kw = 0.0
+    first_non_green_kw: float | None = None
+    first_red_kw: float | None = None
     first_yellow_bottleneck: str | None = None
     first_red_bottleneck: str | None = None
 
@@ -94,27 +166,11 @@ def evaluate_der_hosting(
         kw_grid.append(round(float(target_kw), 2))
         kw_grid.sort()
 
+    baseline_grade: GradeLevel = baseline.compliance.grade if baseline.compliance else "UNKNOWN"
+
     for kw_val in kw_grid:
-        mods = (
-            [
-                DERModification(
-                    bus=bus_name,
-                    der_type=der_type,  # type: ignore[arg-type]
-                    kw=kw_val,
-                    phases=phases,
-                    node_phase=node_phase,
-                )
-            ]
-            if kw_val > 0
-            else []
-        )
-        snap = engine.run_power_flow(
-            feeder_id=feeder_id,
-            standard_profile=standard,
-            load_scale=load_scale,
-            modifications=mods,
-            label=f"scan_{der_type}_{kw_val:.0f}kW@{bus_name}",
-            save_snapshot=False,
+        snap = _eval_single_der_point(
+            engine, feeder_id, standard, bus_name, der_type, kw_val, phases, node_phase, load_scale
         )
         grade: GradeLevel = snap.compliance.grade if snap.compliance else "UNKNOWN"
         dom = snap.compliance.dominant_bottleneck if snap.compliance else "non_converged"
@@ -134,17 +190,66 @@ def evaluate_der_hosting(
         )
 
         if grade == "GREEN":
-            max_green_kw = max(max_green_kw, kw_val)
-            max_yellow_kw = max(max_yellow_kw, kw_val)
+            if first_non_green_kw is None:
+                max_green_kw = max(max_green_kw, kw_val)
+            if first_red_kw is None:
+                max_yellow_kw = max(max_yellow_kw, kw_val)
         elif grade == "YELLOW":
-            max_yellow_kw = max(max_yellow_kw, kw_val)
+            if first_non_green_kw is None and kw_val > 0:
+                first_non_green_kw = kw_val
+            if first_red_kw is None:
+                max_yellow_kw = max(max_yellow_kw, kw_val)
             if first_yellow_bottleneck is None:
                 first_yellow_bottleneck = dom
         elif grade in ("RED", "UNKNOWN"):
+            if first_non_green_kw is None and kw_val > 0:
+                first_non_green_kw = kw_val
+            if first_red_kw is None and kw_val > 0:
+                first_red_kw = kw_val
             if first_red_bottleneck is None:
                 first_red_bottleneck = dom
             if not snap.converged:
                 break
+
+    # 4. Deterministic binary-search refinement (eliminates coarse step_kw dependence!)
+    if refine_boundary:
+        if baseline_grade == "GREEN" and first_non_green_kw is not None and first_non_green_kw > max_green_kw:
+            refined_green, b_yel = _binary_search_limit(
+                engine,
+                feeder_id,
+                standard,
+                bus_name,
+                der_type,
+                phases,
+                node_phase,
+                load_scale,
+                lo_kw=max_green_kw,
+                hi_kw=first_non_green_kw,
+                allowed_grades={"GREEN"},
+                tol_kw=1.0,
+            )
+            max_green_kw = refined_green
+            if first_yellow_bottleneck is None and b_yel:
+                first_yellow_bottleneck = b_yel
+
+        if baseline_grade in ("GREEN", "YELLOW") and first_red_kw is not None and first_red_kw > max_yellow_kw:
+            refined_yellow, b_red = _binary_search_limit(
+                engine,
+                feeder_id,
+                standard,
+                bus_name,
+                der_type,
+                phases,
+                node_phase,
+                load_scale,
+                lo_kw=max(max_yellow_kw, max_green_kw),
+                hi_kw=first_red_kw,
+                allowed_grades={"GREEN", "YELLOW"},
+                tol_kw=1.0,
+            )
+            max_yellow_kw = max(refined_yellow, max_green_kw)
+            if first_red_bottleneck is None and b_red:
+                first_red_bottleneck = b_red
 
     primary_snap = target_snap or baseline
     primary_grade = primary_snap.compliance.grade if primary_snap.compliance else "UNKNOWN"
@@ -163,8 +268,10 @@ def evaluate_der_hosting(
         "dominant_bottleneck": (
             primary_snap.compliance.dominant_bottleneck if primary_snap.compliance else None
         ),
-        "max_green_kw": max_green_kw,
-        "max_yellow_flexible_kw": max_yellow_kw,
+        "max_green_kw": round(max_green_kw, 1),
+        "max_yellow_flexible_kw": round(max(max_yellow_kw, max_green_kw), 1),
+        "boundary_method": "binary_search_refined" if refine_boundary else "coarse_sweep",
+        "boundary_tolerance_kw": 1.0 if refine_boundary else step_kw,
         "first_yellow_bottleneck": first_yellow_bottleneck,
         "first_red_bottleneck": first_red_bottleneck,
         "target_metrics": primary_snap.metrics.model_dump(),

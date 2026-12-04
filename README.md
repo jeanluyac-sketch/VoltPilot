@@ -81,6 +81,21 @@ On `cn_10kv_demo` (tail bus `b8`, **2,600 kW PV**, midday `load_scale = 0.7`, `c
   <img src="docs/assets/demo_hosting_curve.png" alt="DER Hosting Capacity Curve" width="90%" />
 </p>
 
+### 24-Hour QSTS Time-Series & China Provincial BESS Bankability (New in `v0.2`)
+- **24h QSTS (`run_qsts_24h`)**: On `cn_10kv_demo` @ `b8` (`2,800 kW` clear-sky PV + `600 kW` evening EV charging), unmitigated operation hits **4 RED overvoltage hours** (`1.0777 p.u.`, `1,557.3 kWh` daily losses). Coordinated 24h BESS (`1,100 kW / 2,200 kWh`, peak-aware midday charge + evening peak discharge) cuts RED hours **4h → 1h** and slashes daily losses by **17.5%** (`1,284.7 kWh`).
+- **Provincial BESS Economics (`estimate_bess_economics`)**: Linking the `910 kW / 1,820 kWh` BESS from the physical governance showcase (`1.0 CNY/Wh` turnkey EPC, `250 kW` monthly demand shave) across 4 Chinese 10 kV two-part TOU tariffs:
+
+| Province (10 kV Two-Part TOU) | CAPEX (10k CNY) | Annual Net Cashflow (10k CNY/yr) | Static Payback (yrs) | 10-Year Project IRR |
+| :--- | ---: | ---: | ---: | ---: |
+| **Zhejiang (`zhejiang_10kv`)** | `182.0` | `98.75` | **`1.84`** | **`53.5%`** |
+| **Guangdong (`guangdong_10kv`)** | `182.0` | `90.61` | **`2.01`** | **`48.9%`** |
+| **Jiangsu (`jiangsu_10kv`)** | `182.0` | `85.93` | **`2.12`** | **`46.2%`** |
+| **Yunnan (`yunnan_10kv`)** | `182.0` | `50.96` | **`3.57`** | **`25.0%`** |
+
+<p align="center">
+  <img src="docs/assets/demo_qsts_24h.png" alt="24-Hour QSTS Time-Series & SOC" width="92%" />
+</p>
+
 ---
 
 ## 5. System Architecture
@@ -111,13 +126,16 @@ flowchart LR
     GOV --> ENG
 ```
 
-### The 6 Atomic Tools (Shared by MCP, Streamlit & Copilot)
-1. `load_feeder` — Inspect valid buses, voltage bases, regulators, and recommended DER candidate buses.
+### The 9 Atomic Tools (Shared by MCP, Streamlit & Copilot — `v0.2`)
+1. `load_feeder` — Inspect valid buses, voltage bases, regulators, and recommended DER candidate buses (built-in or custom).
 2. `run_power_flow` — Execute deterministic OpenDSS snapshot solve, evaluate compliance, and issue an immutable `run_id`.
-3. `evaluate_der_hosting` — Grade `GREEN / YELLOW / RED`, locate dominant bottlenecks, and sweep maximum Green & Yellow flexible capacity (kW).
+3. `evaluate_der_hosting` — Grade `GREEN / YELLOW / RED`, locate dominant bottlenecks, and compute **±1 kW exact binary-search** Green & Yellow hosting limits (invariant to coarse sweep step).
 4. `compare_mitigations` — Benchmark `oltc_tap`, `volt_var`, and `bess_shaving` on the same `base_run_id` with ranked engineering tradeoffs.
-5. `plot_grid_diagnostics` — Render traceable diagnostic charts (`voltage_profile`, `mitigation_compare`, `hosting_curve`).
+5. `plot_grid_diagnostics` — Render traceable diagnostic charts (`voltage_profile`, `mitigation_compare`, `hosting_curve`, `qsts_24h`).
 6. `generate_audit_report` — Emit bilingual (`zh` / `en`) Markdown engineering audit reports strictly verified against `RunStore` snapshots.
+7. `run_qsts_24h` — Run deterministic 24-hour QSTS OpenDSS time-series simulation (`00:00–23:00`) with typical Chinese load/PV/EV curves and cyclic peak-aware BESS dispatch.
+8. `register_custom_feeder` — Sandbox-validate (blocks `System`/`DOSCmd`/path-traversal directives), compile, and dynamically register user-supplied `.dss` feeders.
+9. `estimate_bess_economics` — Compute TOU arbitrage + demand-charge savings, static payback years, and 10-year IRR across Chinese provincial 10 kV tariffs (`zhejiang_10kv`, `guangdong_10kv`, `jiangsu_10kv`, `yunnan_10kv`).
 
 ---
 
@@ -196,20 +214,25 @@ python evals/run_eval.py --mode compare-llm \
 
 ## 8. Product Roadmap: From Physical Feasibility to Commercial Bankability
 
-VoltPilot follows a unified **Grid Physics → Energy Economics** architecture:
-- **v0.1 (Shipped)**: OpenDSS physics core + 4 built-in feeders (`cn_10kv_demo`, `ieee13`, `ieee34`, `ieee123`) + China/US configurable compliance (`DL/T 2041-2025/2019`, `GB/T 12325`, `GB/T 15543`, `ANSI C84.1`) + 6 MCP tools + Dual-mode Streamlit workbench + 24-case AI Eval suite.
-- **v0.2 (Next)**: 24-hour Quasi-Static Time-Series (QSTS) PV/EV profiles, custom `.dss` feeder upload, and optional `pandapower` backend adapter.
-- **v1.0 (Storage Economics & VPP Plugin)**: Connect the BESS capacity sized in v0.1 (`recommended_bess_kw / kwh_2h`) directly to a **Chinese Provincial Time-of-Use & Two-Part Demand Tariff Engine**, delivering an end-to-end **Technical Compliance + Arbitrage/Demand-Charge Revenue + IRR Payback** decision platform.
+VoltPilot follows a unified **Grid Physics → Time-Series Dynamics → Energy Economics** architecture:
+- **v0.1 (Shipped)**: OpenDSS physics core + 4 built-in feeders (`cn_10kv_demo`, `ieee13`, `ieee34`, `ieee123`) + China/US configurable compliance (`DL/T 2041-2025/2019`, `GB/T 12325`, `GB/T 15543`, `ANSI C84.1`) + 6 MCP tools + Dual-mode Streamlit workbench + 24-case AI Eval suite (`deepseek-flash` verified).
+- **v0.2 (Current · Shipped)**:
+  - **Binary-search ±1 kW exact hosting capacity refinement** (eliminating coarse `step_kw` boundary mismatch);
+  - **24-hour QSTS time-series engine (`run_qsts_24h`)** with peak-aware cyclic BESS dispatch & 3-panel visualization;
+  - **Sandboxed custom `.dss` feeder upload** (`register_custom_feeder`, blocking shell/path-escape directives);
+  - **China 4-province 10 kV BESS economics engine** (`estimate_bess_economics`: Zhejiang / Guangdong / Jiangsu / Yunnan TOU + demand charge + IRR);
+  - **Multi-provider Eval & Leaderboard** (`--provider deepseek | glm | qwen | doubao | openai` + `evals/build_leaderboard.py`).
+- **v0.3 / v1.0 (Next)**: Multi-model live leaderboard (GLM / Qwen / DeepSeek / GPT side-by-side), short-circuit & harmonic (`GB/T 14549`) checks, optional `pandapower` backend adapter, and multi-day/annual tariff + rolling MPC storage optimization.
 
 ---
 
 ## 9. Current Limitations & Community Feedback
 
-**VoltPilot is currently at `v0.1` (early open-source release)**, and there is still plenty of room to grow—especially around real-world utility complexity:
+**VoltPilot is currently at `v0.2` (active open-source iteration)**, and we stay transparent about remaining engineering boundaries:
 
-- **Steady-state snapshot scope**: v0.1 focuses on typical operating snapshots rather than full 24-hour/annual quasi-static time-series (QSTS) curves, short-circuit current checks, or harmonic distortion (`GB/T 14549`) verification.
-- **Regional standard nuances**: Provincial and municipal grid companies in China apply customized details when implementing `DL/T 2041-2025`; the built-in YAML rules serve as a transparent baseline and may need local calibration.
-- **Synthetic China feeder & early UI**: `cn_10kv_demo` is an open synthetic benchmark rather than a real utility GIS/CIM export, and the web workbench & live multi-model Eval tables are under active iteration.
+- **Simulation scope**: v0.2 covers steady-state snapshots and typical-day 24h QSTS hourly series, but does not yet include 8,760-hour annual stochastic simulation, short-circuit fault calculations, or harmonic distortion (`GB/T 14549`) screening.
+- **Regional tariff & standard nuances**: Provincial grid companies update proxy-purchase TOU prices monthly and customize `DL/T 2041-2025` enforcement details; all standards (`voltpilot/standards_data/`) and tariffs (`voltpilot/tariffs_data/`) are editable YAML templates for local calibration.
+- **Multi-model leaderboard expansion**: Full 24-case live comparison is currently verified on `deepseek-flash`; additional providers (GLM / Qwen / OpenAI) are supported in `evals/run_eval.py` and being added to the leaderboard.
 
 I will keep updating VoltPilot continuously. **Power system engineers, students, researchers, and AI builders are warmly welcome to open an Issue, start a Discussion, or submit a PR**—whether to point out modeling flaws, contribute provincial tariff/standard YAML templates, or suggest new workflows!
 

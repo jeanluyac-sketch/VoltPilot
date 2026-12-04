@@ -1,0 +1,34 @@
+id: zhejiang_10kv
+name: "浙江 10 kV 工商业两部制参考电价（支持两充两放）"
+name_en: "Zhejiang 10 kV C&I Two-Part TOU Tariff Reference (2-Cycle)"
+province: "浙江"
+voltage_level: "1-10kV"
+demand_charge_cny_per_kw_month: 40.0
+recommended_cycles_per_day: 2
+# 24-hour energy prices (CNY/kWh, 00:00 to 23:00): valley / flat / peak / critical-peak
+hourly_prices_cny_per_kwh:
+  - 0.31   # 00:00 谷
+  - 0.31   # 01:00 谷
+  - 0.31   # 02:00 谷
+  - 0.31   # 03:00 谷
+  - 0.31   # 04:00 谷
+  - 0.31   # 05:00 谷
+  - 0.31   # 06:00 谷
+  - 0.31   # 07:00 谷
+  - 0.98   # 08:00 峰
+  - 1.18   # 09:00 尖
+  - 1.18   # 10:00 尖
+  - 0.31   # 11:00 午间谷
+  - 0.31   # 12:00 午间谷
+  - 0.98   # 13:00 峰
+  - 0.98   # 14:00 峰
+  - 1.18   # 15:00 尖
+  - 1.18   # 16:00 尖
+  - 0.98   # 17:00 峰
+  - 0.98   # 18:00 峰
+  - 0.98   # 19:00 峰
+  - 0.98   # 20:00 峰
+  - 0.98   # 21:00 峰
+  - 0.31   # 22:00 谷
+  - 0.31   # 23:00 谷
+disclaimer: "参考国网浙江 1-10kV 两部制分时电价典型结构，实际代理购电单价按月公布并随季节浮动，可在 YAML 中按当月公告精确覆盖。"

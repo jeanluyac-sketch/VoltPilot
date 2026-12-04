@@ -9,24 +9,34 @@ from pathlib import Path
 from threading import RLock
 from typing import Any
 
+from voltpilot.economics import (
+    compare_provinces_bess_economics,
+    estimate_bess_economics,
+    list_tariff_profiles,
+    load_tariff_profile,
+)
 from voltpilot.engine import OpenDSSEngine, RunStore, SimulationError
+from voltpilot.feeders.registry import register_custom_feeder, unregister_custom_feeder
 from voltpilot.governance import compare_mitigations, evaluate_der_hosting
 from voltpilot.plotting import plot_grid_diagnostics
 from voltpilot.reporting import generate_audit_report
 from voltpilot.schemas import DERModification, MitigationStrategy, ToolEnvelope
 from voltpilot.standards import list_standard_profiles, load_standard_profile, snapshot_standard
+from voltpilot.timeseries import QSTSStore, run_qsts_24h
 
 
 class VoltPilotService:
-    """High-level deterministic façade implementing the 6 PRD tool contracts."""
+    """High-level deterministic façade implementing VoltPilot v0.2 tool contracts."""
 
     def __init__(self, output_dir: Path | None = None) -> None:
         self.store = RunStore()
+        self.qsts_store = QSTSStore()
         self.engine = OpenDSSEngine(store=self.store)
         self.output_dir = (output_dir or Path("outputs")).resolve()
         self._evidence_lock = RLock()
         self._hosting_results: dict[str, dict[str, Any]] = {}
         self._last_hosting_run_id: str | None = None
+        self._last_qsts_id: str | None = None
         self._plot_sources: dict[str, frozenset[str]] = {}
 
     def _error_envelope(self, tool: str, err: Exception, feeder_id: str | None = None, standard_profile: str | None = None) -> dict[str, Any]:
@@ -196,19 +206,27 @@ class VoltPilotService:
         self,
         run_ids: list[str] | None = None,
         plot_type: str = "voltage_profile",
+        qsts_id: str | None = None,
     ) -> dict[str, Any]:
         try:
             hosting_result = None
+            qsts_record = None
             if plot_type == "hosting_curve":
                 with self._evidence_lock:
                     requested_id = run_ids[0] if run_ids else self._last_hosting_run_id
                     hosting_result = self._hosting_results.get(requested_id) if requested_id else None
+            elif plot_type == "qsts_24h":
+                with self._evidence_lock:
+                    target_qid = qsts_id or self._last_qsts_id
+                qsts_record = self.qsts_store.require(target_qid) if target_qid else None
+
             res = plot_grid_diagnostics(
                 engine=self.engine,
                 run_ids=run_ids or [],
                 plot_type=plot_type,
                 output_dir=self.output_dir / "plots",
                 hosting_result=hosting_result,
+                qsts_record=qsts_record,
             )
             with self._evidence_lock:
                 self._plot_sources[res["path"]] = frozenset(res["run_ids"])
@@ -283,5 +301,164 @@ class VoltPilotService:
         except Exception as exc:
             return self._error_envelope("generate_audit_report", exc)
 
+    # Tool 7: run_qsts_24h (v0.2)
+    def run_qsts_24h(
+        self,
+        feeder_id: str = "cn_10kv_demo",
+        standard_profile: str = "cn_dlt2041_2025",
+        load_profile: str = "cn_mixed_typical",
+        pv_bus: str | None = None,
+        pv_kw: float = 0.0,
+        pv_profile: str = "clear_sky",
+        ev_bus: str | None = None,
+        ev_kw: float = 0.0,
+        ev_profile: str = "commuter_evening",
+        bess_bus: str | None = None,
+        bess_kw: float = 0.0,
+        bess_kwh: float | None = None,
+        pv_volt_var_ratio: float = 0.0,
+    ) -> dict[str, Any]:
+        try:
+            rec = run_qsts_24h(
+                engine=self.engine,
+                qsts_store=self.qsts_store,
+                feeder_id=feeder_id,
+                standard_profile=standard_profile,
+                load_profile=load_profile,
+                pv_bus=pv_bus,
+                pv_kw=pv_kw,
+                pv_profile=pv_profile,
+                ev_bus=ev_bus,
+                ev_kw=ev_kw,
+                ev_profile=ev_profile,
+                bess_bus=bess_bus,
+                bess_kw=bess_kw,
+                bess_kwh=bess_kwh,
+                pv_volt_var_ratio=pv_volt_var_ratio,
+            )
+            with self._evidence_lock:
+                self._last_qsts_id = rec["qsts_id"]
+            non_conv = rec["summary"]["non_converged_hours_count"]
+            warnings = (
+                [f"24 小时仿真中共有 {non_conv} 个时段未收敛，最严峻时段已拦截签发。"]
+                if non_conv > 0
+                else []
+            )
+            return ToolEnvelope(
+                ok=non_conv == 0,
+                tool="run_qsts_24h",
+                run_id=rec["worst_hour_run_id"],
+                feeder_id=rec["feeder_id"],
+                standard_profile=rec["standard_profile"],
+                error_code=None if non_conv == 0 else "PARTIAL_NON_CONVERGED",
+                error_message=None if non_conv == 0 else f"24 小时仿真中有 {non_conv} 个时段未收敛。",
+                warnings=warnings,
+                data=rec,
+            ).model_dump()
+        except Exception as exc:
+            return self._error_envelope("run_qsts_24h", exc, feeder_id=feeder_id, standard_profile=standard_profile)
+
+    # Tool 8: register_custom_feeder (v0.2)
+    def register_custom_feeder(
+        self,
+        feeder_id: str,
+        master_dss_content: str,
+        name: str | None = None,
+        nominal_kv: float = 10.0,
+        frequency_hz: float = 50.0,
+        substation_rated_kva: float = 5000.0,
+        default_standard: str = "cn_dlt2041_2025",
+        extra_files: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        registered_id: str | None = None
+        try:
+            spec = register_custom_feeder(
+                feeder_id=feeder_id,
+                master_dss_content=master_dss_content,
+                staging_root=self.output_dir / "custom_feeders",
+                name=name,
+                nominal_kv=nominal_kv,
+                frequency_hz=frequency_hz,
+                substation_rated_kva=substation_rated_kva,
+                default_standard=default_standard,
+                extra_files=extra_files,
+            )
+            registered_id = spec.id
+            # Immediately compile & solve via OpenDSS to guarantee the uploaded circuit is valid
+            meta = self.engine.inspect_feeder(spec.id)
+            pf = self.engine.run_power_flow(
+                feeder_id=spec.id,
+                standard_profile=default_standard,
+                label=f"custom_verify_{spec.id}",
+                save_snapshot=True,
+            )
+            if not pf.converged:
+                unregister_custom_feeder(spec.id)
+                raise SimulationError(
+                    code="CUSTOM_FEEDER_NON_CONVERGED",
+                    message=f"自定义馈线 '{spec.id}' 编译通过但初始潮流未收敛，已拒绝注册。",
+                )
+            return ToolEnvelope(
+                ok=True,
+                tool="register_custom_feeder",
+                run_id=pf.run_id,
+                feeder_id=spec.id,
+                standard_profile=default_standard,
+                data={
+                    "feeder": spec.to_dict(),
+                    "bus_count": meta["bus_count"],
+                    "line_count": meta["line_count"],
+                    "baseline_nominal_load_kw": meta["baseline_nominal_load_kw"],
+                    "baseline_grade": pf.compliance.grade if pf.compliance else "UNKNOWN",
+                    "all_bus_names": meta["all_bus_names"],
+                },
+            ).model_dump()
+        except Exception as exc:
+            if registered_id is not None:
+                unregister_custom_feeder(registered_id)
+            return self._error_envelope("register_custom_feeder", exc, feeder_id=feeder_id, standard_profile=default_standard)
+
+    # Tool 9: estimate_bess_economics (v0.2)
+    def estimate_bess_economics(
+        self,
+        bess_kw: float,
+        bess_kwh: float | None = None,
+        tariff_profile: str = "zhejiang_10kv",
+        cycles_per_day: int | None = None,
+        capex_cny_per_wh: float = 1.0,
+        demand_shave_kw: float = 0.0,
+        compare_all_provinces: bool = False,
+    ) -> dict[str, Any]:
+        try:
+            est = estimate_bess_economics(
+                bess_kw=bess_kw,
+                bess_kwh=bess_kwh,
+                tariff_profile=tariff_profile,
+                cycles_per_day=cycles_per_day,
+                capex_cny_per_wh=capex_cny_per_wh,
+                demand_shave_kw=demand_shave_kw,
+            )
+            data = dict(est)
+            if compare_all_provinces:
+                data["province_comparison"] = compare_provinces_bess_economics(
+                    bess_kw=bess_kw,
+                    bess_kwh=bess_kwh,
+                    capex_cny_per_wh=capex_cny_per_wh,
+                    demand_shave_kw=demand_shave_kw,
+                )
+            return ToolEnvelope(
+                ok=True,
+                tool="estimate_bess_economics",
+                data=data,
+            ).model_dump()
+        except Exception as exc:
+            return self._error_envelope("estimate_bess_economics", exc)
+
     def get_standard_info(self, profile_id: str) -> dict[str, Any]:
         return load_standard_profile(profile_id).to_summary_dict()
+
+    def get_tariff_info(self, tariff_id: str) -> dict[str, Any]:
+        return load_tariff_profile(tariff_id)
+
+    def list_tariffs(self) -> list[str]:
+        return list_tariff_profiles()

@@ -1,4 +1,4 @@
-"""Standard Model Context Protocol (MCP) server exposing VoltPilot's 6 deterministic tools."""
+"""Standard Model Context Protocol (MCP) server exposing VoltPilot v0.2's 9 deterministic tools."""
 
 from __future__ import annotations
 
@@ -18,11 +18,11 @@ from voltpilot.standards import list_standard_profiles
 mcp = _MCPServer(
     "VoltPilot",
     instructions=(
-        "VoltPilot is a physics-grounded OpenDSS distribution grid analysis and governance server. "
-        "CRITICAL RULE (No Simulation, No Issuance): Never guess or fabricate bus voltages, power losses, "
-        "hosting capacities, or DL/T 2041 Red/Yellow/Green grades. Always call VoltPilot tools first, "
-        "cite the verified run_id returned by each simulation, and honestly abstain if a bus is invalid "
-        "or power flow does not converge."
+        "VoltPilot is a physics-grounded OpenDSS distribution grid analysis, 24h QSTS, governance, "
+        "and BESS economics server. CRITICAL RULE (No Simulation, No Issuance): Never guess or fabricate "
+        "bus voltages, power losses, hosting capacities, or DL/T 2041 Red/Yellow/Green grades. Always call "
+        "VoltPilot tools first, cite the verified run_id returned by each simulation, and honestly abstain "
+        "if a bus is invalid or power flow does not converge."
     ),
 )
 
@@ -36,9 +36,16 @@ def list_standards_resource() -> str:
     return json.dumps(profiles, ensure_ascii=False, indent=2)
 
 
+@mcp.resource("voltpilot://tariffs")
+def list_tariffs_resource() -> str:
+    """List all available Chinese provincial 10 kV C&I two-part TOU tariff templates."""
+    tariffs = [_service.get_tariff_info(tid) for tid in _service.list_tariffs()]
+    return json.dumps(tariffs, ensure_ascii=False, indent=2)
+
+
 @mcp.tool()
 def load_feeder(feeder_id: str = "cn_10kv_demo") -> dict[str, Any]:
-    """Load and inspect a built-in OpenDSS feeder (cn_10kv_demo, ieee13, ieee34, ieee123).
+    """Load and inspect a built-in or custom OpenDSS feeder (cn_10kv_demo, ieee13, ieee34, ieee123, or custom).
 
     Returns verified bus names, voltage levels, regulator list, baseline load, and recommended DER buses.
     Always call this first if you are unsure about valid bus names on a feeder.
@@ -55,15 +62,6 @@ def run_power_flow(
     label: str = "power_flow",
 ) -> dict[str, Any]:
     """Run a deterministic OpenDSS snapshot power flow and evaluate grid compliance.
-
-    Args:
-        feeder_id: Feeder identifier ('cn_10kv_demo', 'ieee13', 'ieee34', 'ieee123').
-        standard_profile: Compliance rule set ('cn_dlt2041_2025', 'cn_dlt2041_2019', 'us_ansi_c84_1').
-        load_scale: Global load multiplier (default 1.0, valid range (0, 10]).
-        modifications: Optional list of DER injections, each dict with keys:
-            bus (str), der_type ('pv'|'ev'|'bess'), kw (float), kvar (float, default 0),
-            phases (int, 1 or 3, default 3), node_phase (int|None).
-        label: Human-readable scenario tag.
 
     Returns an immutable run_id snapshot, convergence status, physical metrics, and Red/Yellow/Green compliance.
     """
@@ -91,8 +89,8 @@ def evaluate_der_hosting(
 ) -> dict[str, Any]:
     """Evaluate DER (PV or EV) hosting capacity at a target bus under CN DL/T 2041 or US ANSI C84.1.
 
-    Returns the Red/Yellow/Green grade for target_kw, dominant physical bottleneck, maximum Green-zone
-    capacity (kW), maximum Yellow flexible capacity (kW), and full sweep curve.
+    Uses coarse sweep + deterministic binary-search refinement (1 kW tolerance) for exact max_green_kw
+    and max_yellow_flexible_kw boundaries independent of coarse step_kw.
     """
     return _service.evaluate_der_hosting(
         feeder_id=feeder_id,
@@ -120,8 +118,6 @@ def compare_mitigations(
       - 'oltc_tap': Substation OLTC / regulator voltage setpoint optimization
       - 'volt_var': Smart inverter reactive absorption/injection (up to pf=0.90)
       - 'bess_shaving': Distributed BESS absorption/discharge (DL/T 2041-2025 unlock)
-
-    Returns ranked comparison table with new run_ids, grade transitions (e.g. RED -> GREEN), and tradeoffs.
     """
     return _service.compare_mitigations(
         base_run_id=base_run_id,
@@ -134,14 +130,16 @@ def compare_mitigations(
 def plot_grid_diagnostics(
     run_ids: list[str] | None = None,
     plot_type: str = "voltage_profile",
+    qsts_id: str | None = None,
 ) -> dict[str, Any]:
-    """Render diagnostic PNG plots strictly from verified run_id snapshots.
+    """Render diagnostic PNG plots strictly from verified run_id or qsts_id snapshots.
 
     Args:
-        run_ids: List of verified run_ids (required for 'voltage_profile' and 'mitigation_compare').
-        plot_type: One of 'voltage_profile', 'mitigation_compare', or 'hosting_curve'.
+        run_ids: List of verified run_ids (for 'voltage_profile', 'mitigation_compare', 'hosting_curve').
+        plot_type: One of 'voltage_profile', 'mitigation_compare', 'hosting_curve', or 'qsts_24h'.
+        qsts_id: Optional verified QSTS ID when plot_type='qsts_24h'.
     """
-    return _service.plot_grid_diagnostics(run_ids=run_ids, plot_type=plot_type)
+    return _service.plot_grid_diagnostics(run_ids=run_ids, plot_type=plot_type, qsts_id=qsts_id)
 
 
 @mcp.tool()
@@ -154,7 +152,6 @@ def generate_audit_report(
     """Generate a traceable Markdown engineering audit report strictly from verified run_ids.
 
     Enforces No-Simulation-No-Issuance and validates the evidence behind attached plots.
-    Set include_plots to generate voltage profiles for the report's converged runs.
     """
     return _service.generate_audit_report(
         run_ids=run_ids,
@@ -162,6 +159,94 @@ def generate_audit_report(
         plot_paths=plot_paths,
         save_file=True,
         include_plots=include_plots,
+    )
+
+
+@mcp.tool()
+def run_qsts_24h(
+    feeder_id: str = "cn_10kv_demo",
+    standard_profile: str = "cn_dlt2041_2025",
+    load_profile: str = "cn_mixed_typical",
+    pv_bus: str | None = None,
+    pv_kw: float = 2600.0,
+    pv_profile: str = "clear_sky",
+    ev_bus: str | None = None,
+    ev_kw: float = 0.0,
+    ev_profile: str = "commuter_evening",
+    bess_bus: str | None = None,
+    bess_kw: float = 0.0,
+    bess_kwh: float | None = None,
+    pv_volt_var_ratio: float = 0.0,
+) -> dict[str, Any]:
+    """Run deterministic 24-hour Quasi-Static Time-Series (QSTS) OpenDSS simulation (00:00–23:00).
+
+    Models typical Chinese daily load, PV irradiance, EV charging, and optional BESS midday-charge /
+    evening-discharge dispatch with exact SOC conservation. Returns qsts_id, worst_hour_run_id,
+    hourly metrics, and Red/Yellow/Green hour counts.
+    """
+    return _service.run_qsts_24h(
+        feeder_id=feeder_id,
+        standard_profile=standard_profile,
+        load_profile=load_profile,
+        pv_bus=pv_bus,
+        pv_kw=pv_kw,
+        pv_profile=pv_profile,
+        ev_bus=ev_bus,
+        ev_kw=ev_kw,
+        ev_profile=ev_profile,
+        bess_bus=bess_bus,
+        bess_kw=bess_kw,
+        bess_kwh=bess_kwh,
+        pv_volt_var_ratio=pv_volt_var_ratio,
+    )
+
+
+@mcp.tool()
+def register_custom_feeder(
+    feeder_id: str,
+    master_dss_content: str,
+    name: str | None = None,
+    nominal_kv: float = 10.0,
+    frequency_hz: float = 50.0,
+    substation_rated_kva: float = 5000.0,
+    default_standard: str = "cn_dlt2041_2025",
+    extra_files: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Validate (sandbox check), compile, and register a user-supplied custom OpenDSS `.dss` feeder."""
+    return _service.register_custom_feeder(
+        feeder_id=feeder_id,
+        master_dss_content=master_dss_content,
+        name=name,
+        nominal_kv=nominal_kv,
+        frequency_hz=frequency_hz,
+        substation_rated_kva=substation_rated_kva,
+        default_standard=default_standard,
+        extra_files=extra_files,
+    )
+
+
+@mcp.tool()
+def estimate_bess_economics(
+    bess_kw: float,
+    bess_kwh: float | None = None,
+    tariff_profile: str = "zhejiang_10kv",
+    cycles_per_day: int | None = None,
+    capex_cny_per_wh: float = 1.0,
+    demand_shave_kw: float = 0.0,
+    compare_all_provinces: bool = False,
+) -> dict[str, Any]:
+    """Estimate Chinese C&I BESS TOU arbitrage + demand-charge revenue, payback years, and 10-year IRR.
+
+    Supports built-in provincial tariff profiles: zhejiang_10kv, guangdong_10kv, jiangsu_10kv, yunnan_10kv.
+    """
+    return _service.estimate_bess_economics(
+        bess_kw=bess_kw,
+        bess_kwh=bess_kwh,
+        tariff_profile=tariff_profile,
+        cycles_per_day=cycles_per_day,
+        capex_cny_per_wh=capex_cny_per_wh,
+        demand_shave_kw=demand_shave_kw,
+        compare_all_provinces=compare_all_provinces,
     )
 
 

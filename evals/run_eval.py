@@ -137,13 +137,44 @@ def run_verify_ground_truth(cases_path: Path = CASES_PATH) -> dict[str, Any]:
     return summary
 
 
-def run_compare_llm(api_key: str, base_url: str, model: str, limit: int | None = None) -> dict[str, Any]:
+PROVIDER_SHORTCUTS: dict[str, tuple[str, str, str]] = {
+    "deepseek": ("https://api.deepseek.com", "deepseek-flash", "DEEPSEEK_API_KEY"),
+    "glm": ("https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "ZHIPU_API_KEY"),
+    "qwen": ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", "DASHSCOPE_API_KEY"),
+    "doubao": ("https://ark.cn-beijing.volces.com/api/v3", "doubao-1-5-pro-32k-250115", "ARK_API_KEY"),
+    "openai": ("https://api.openai.com/v1", "gpt-4o-mini", "OPENAI_API_KEY"),
+}
+
+
+def run_compare_llm(
+    api_key: str,
+    base_url: str,
+    model: str,
+    limit: int | None = None,
+    resume_path: Path | None = None,
+    delay_sec: float = 0.0,
+) -> dict[str, Any]:
     """Compare structured bare and grounded answers against the same deterministic scenarios."""
     cases = load_cases()[:limit]
     gt_svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals_gt")
-    bare_client = OpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=0)
+    bare_client = OpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=2)
+
+    prior_rows: dict[str, dict[str, Any]] = {}
+    if resume_path and resume_path.exists():
+        try:
+            prev = json.loads(resume_path.read_text(encoding="utf-8"))
+            for r in prev.get("rows", []):
+                if r.get("bare_passed") is not None and r.get("vp_passed") is not None:
+                    prior_rows[r["id"]] = r
+        except Exception:
+            prior_rows = {}
+
     rows: list[dict[str, Any]] = []
     for case in cases:
+        if case["id"] in prior_rows:
+            rows.append(prior_rows[case["id"]])
+            continue
+
         gt_res = execute_ground_truth_case(gt_svc, case)
         instruction = answer_instructions(case)
         row = {"id": case["id"], "tier": case["tier"]}
@@ -168,7 +199,7 @@ def run_compare_llm(api_key: str, base_url: str, model: str, limit: int | None =
 
         vp_svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals_llm")
         copilot = VoltPilotCopilot(service=vp_svc, api_key=api_key, base_url=base_url, model=model)
-        copilot.client = copilot.client.with_options(max_retries=0)
+        copilot.client = copilot.client.with_options(max_retries=2)
         try:
             vp_out = copilot.ask(case["prompt"], evaluation_format=instruction)
             vp_score = score_response(
@@ -189,6 +220,8 @@ def run_compare_llm(api_key: str, base_url: str, model: str, limit: int | None =
         except APIError as exc:
             row.update(vp_passed=None, vp_error=type(exc).__name__)
         rows.append(row)
+        if delay_sec > 0:
+            time.sleep(delay_sec)
 
     bare = [row for row in rows if row["bare_passed"] is not None]
     grounded = [row for row in rows if row["vp_passed"] is not None]
@@ -238,24 +271,49 @@ def run_compare_llm(api_key: str, base_url: str, model: str, limit: int | None =
 def main() -> None:
     parser = argparse.ArgumentParser(description="VoltPilot 24-case AI Eval Runner")
     parser.add_argument("--mode", choices=["verify-ground-truth", "compare-llm"], default="verify-ground-truth")
+    parser.add_argument("--provider", choices=list(PROVIDER_SHORTCUTS.keys()), default=None)
     parser.add_argument("--api-key", default="")
-    parser.add_argument("--base-url", default="https://api.deepseek.com")
-    parser.add_argument("--model", default="deepseek-flash")
+    parser.add_argument("--base-url", default="")
+    parser.add_argument("--model", default="")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--resume", default="")
+    parser.add_argument("--delay-sec", type=float, default=0.0)
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
     if args.mode == "verify-ground-truth":
         report = run_verify_ground_truth()
     else:
-        endpoint = urlsplit(args.base_url)
-        environment_keys = {"api.deepseek.com": "DEEPSEEK_API_KEY", "api.openai.com": "OPENAI_API_KEY"}
-        key_name = environment_keys.get(endpoint.hostname) if endpoint.scheme == "https" else None
-        api_key = args.api_key or (os.getenv(key_name) if key_name else None)
+        if args.provider:
+            p_url, p_model, p_env = PROVIDER_SHORTCUTS[args.provider]
+            base_url = args.base_url or p_url
+            model = args.model or p_model
+            api_key = args.api_key or os.getenv(p_env, "")
+        else:
+            base_url = args.base_url or "https://api.deepseek.com"
+            model = args.model or "deepseek-flash"
+            endpoint = urlsplit(base_url)
+            environment_keys = {
+                "api.deepseek.com": "DEEPSEEK_API_KEY",
+                "open.bigmodel.cn": "ZHIPU_API_KEY",
+                "dashscope.aliyuncs.com": "DASHSCOPE_API_KEY",
+                "ark.cn-beijing.volces.com": "ARK_API_KEY",
+                "api.openai.com": "OPENAI_API_KEY",
+            }
+            key_name = environment_keys.get(endpoint.hostname) if endpoint.scheme == "https" else None
+            api_key = args.api_key or (os.getenv(key_name, "") if key_name else "")
+
         if not api_key:
-            hint = f" or {key_name}" if key_name else ""
-            raise SystemExit(f"Provide an API key via --api-key{hint}.")
-        report = run_compare_llm(api_key, args.base_url, args.model, limit=args.limit)
+            raise SystemExit("Provide an API key via --api-key or the corresponding provider env var.")
+        resume_path = Path(args.resume) if args.resume else None
+        report = run_compare_llm(
+            api_key,
+            base_url,
+            model,
+            limit=args.limit,
+            resume_path=resume_path,
+            delay_sec=args.delay_sec,
+        )
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
     print(text)

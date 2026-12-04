@@ -37,9 +37,13 @@ def test_mcp_server_exposes_all_six_tools_and_standards_resource() -> None:
         "compare_mitigations",
         "plot_grid_diagnostics",
         "generate_audit_report",
+        "run_qsts_24h",
+        "register_custom_feeder",
+        "estimate_bess_economics",
     }
     assert expected_tools == set(tool_names)
     assert "voltpilot://standards" in resource_uris
+    assert "voltpilot://tariffs" in resource_uris
 
     # Direct MCP tool call sanity check
     res = mcp_mod.load_feeder("cn_10kv_demo")

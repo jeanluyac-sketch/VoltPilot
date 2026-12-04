@@ -281,16 +281,130 @@ def plot_hosting_curve(
     }
 
 
+def plot_qsts_24h(
+    qsts_record: dict[str, Any],
+    output_path: Path,
+    standard: StandardProfile | None = None,
+) -> dict[str, Any]:
+    """Render 3-panel 24-hour QSTS diagnostic figure (Voltage Envelope, Power/Reverse Flow, Compliance & SOC)."""
+    _configure_fonts()
+    hourly = qsts_record.get("hourly", [])
+    if not hourly:
+        raise SimulationError(code="EMPTY_QSTS", message="无有效 24 小时时序结果，无法绘图。")
+
+    std = standard or load_standard_profile(qsts_record["standard_profile"])
+    hours = [r["hour"] for r in hourly]
+    v_maxs = [r["v_max_pu"] if r["converged"] else np.nan for r in hourly]
+    v_mins = [r["v_min_pu"] if r["converged"] else np.nan for r in hourly]
+    p_sub = [r["substation_p_kw"] if r["converged"] else np.nan for r in hourly]
+    p_pv = [r["pv_kw"] for r in hourly]
+    p_ev = [r["ev_kw"] for r in hourly]
+    p_bess = [r["bess_kw"] for r in hourly]
+    revs = [r["reverse_loading_pct"] if r["converged"] else np.nan for r in hourly]
+    socs = [r["bess_soc"] * 100.0 for r in hourly]
+    grade_cols = [GRADE_COLORS.get(r["grade"], "#64748b") for r in hourly]
+
+    fig, axes = plt.subplots(3, 1, figsize=(11.5, 8.8), dpi=160, sharex=True, gridspec_kw={"height_ratios": [1.3, 1.2, 0.85]})
+
+    # Panel 1: 24h Voltage Envelope
+    ax0 = axes[0]
+    ax0.axhspan(std.v_min_pu, std.v_max_pu, color="#ecfdf5", alpha=0.68, label=f"合规带 ({std.v_min_pu:.2f}–{std.v_max_pu:.2f} p.u.)")
+    ax0.axhline(std.v_max_pu, color="#dc2626", linestyle="--", linewidth=1.3, label=f"红区上限 ({std.v_max_pu:.2f})")
+    ax0.axhline(std.v_min_pu, color="#dc2626", linestyle="--", linewidth=1.3, label=f"红区下限 ({std.v_min_pu:.2f})")
+    ax0.axhline(std.v_warn_max_pu, color="#d97706", linestyle=":", linewidth=1.0, alpha=0.85)
+    ax0.axhline(std.v_warn_min_pu, color="#d97706", linestyle=":", linewidth=1.0, alpha=0.85)
+    ax0.plot(hours, v_maxs, color="#2563eb", linewidth=2.0, marker="o", markersize=4.5, label="全网最高电压")
+    ax0.plot(hours, v_mins, color="#0f766e", linewidth=1.8, marker="s", markersize=4.0, label="全网最低电压")
+    ax0.fill_between(hours, v_mins, v_maxs, color="#3b82f6", alpha=0.12)
+    ax0.scatter(hours, v_maxs, c=grade_cols, s=42, zorder=6, edgecolor="#0f172a", linewidth=0.5)
+    ax0.set_ylabel("节点电压 (p.u.)")
+    ax0.set_title("① 24 小时全网电压包络与国标合规带（点色=红/黄/绿时段评级）", fontweight="bold")
+    ax0.legend(loc="upper left", ncol=3, fontsize=8, framealpha=0.9)
+    ax0.grid(True, linestyle="--", alpha=0.35)
+
+    # Panel 2: Power & Reverse Loading
+    ax1 = axes[1]
+    ax1.axhline(0.0, color="#64748b", linewidth=0.9, linestyle="-")
+    ax1.plot(hours, p_sub, color="#1e293b", linewidth=2.0, label="主变净有功 (正=下送, 负=倒送)")
+    if any(x > 0 for x in p_pv):
+        ax1.fill_between(hours, 0, p_pv, color="#f59e0b", alpha=0.25, label="光伏出力 (kW)")
+    if any(x > 0 for x in p_ev):
+        ax1.plot(hours, p_ev, color="#7c3aed", linewidth=1.5, linestyle="--", label="EV 充电负荷 (kW)")
+    if any(abs(x) > 0.1 for x in p_bess):
+        ax1.bar(hours, p_bess, width=0.55, color="#0891b2", alpha=0.55, label="储能净功率 (负=吸纳, 正=放电)")
+    ax1.set_ylabel("有功功率 (kW)")
+    ax1.set_title("② 24 小时功率平衡与主变反向负载率", fontweight="bold")
+    ax1.grid(True, linestyle="--", alpha=0.35)
+
+    ax1_r = ax1.twinx()
+    ax1_r.plot(hours, revs, color="#dc2626", linewidth=1.6, linestyle="-.", label="反向负载率 (%)")
+    ax1_r.axhline(std.reverse_red_min_pct, color="#dc2626", linestyle=":", linewidth=1.1, alpha=0.75)
+    ax1_r.set_ylabel("反向负载率 (%)", color="#dc2626")
+    ax1_r.set_ylim(0, max(100.0, (np.nanmax(revs) if not np.all(np.isnan(revs)) else 0.0) + 15.0))
+    lines_l, labels_l = ax1.get_legend_handles_labels()
+    lines_r, labels_r = ax1_r.get_legend_handles_labels()
+    ax1.legend(lines_l + lines_r, labels_l + labels_r, loc="upper left", ncol=3, fontsize=7.8, framealpha=0.9)
+
+    # Panel 3: Hourly Compliance Strip + BESS SOC
+    ax2 = axes[2]
+    ax2.bar(hours, [100.0] * len(hours), width=0.82, color=grade_cols, alpha=0.28, edgecolor=grade_cols, linewidth=0.9, label="逐小时合规分区")
+    if qsts_record["config"].get("bess_kw", 0) > 0:
+        ax2.plot(hours, socs, color="#0284c7", linewidth=2.2, marker="o", markersize=4.0, label="储能 SOC (%)")
+        ax2.axhline(90.0, color="#64748b", linestyle=":", linewidth=0.9)
+        ax2.axhline(10.0, color="#64748b", linestyle=":", linewidth=0.9)
+    ax2.set_ylim(0, 108)
+    ax2.set_ylabel("SOC (%) / 分区")
+    ax2.set_xlabel("时间（小时，00:00 – 23:00）")
+    ax2.set_xticks(hours)
+    ax2.set_xticklabels([f"{h:02d}" for h in hours], fontsize=8.5)
+    ax2.set_title("③ 逐小时红/黄/绿合规带与储能 SOC 轨迹", fontweight="bold")
+    ax2.legend(loc="upper right", fontsize=8)
+    ax2.grid(axis="y", linestyle="--", alpha=0.35)
+
+    summ = qsts_record["summary"]
+    fig.suptitle(
+        f"VoltPilot 24h 准稳态时序仿真 (QSTS) | {qsts_record['feeder_id']} | {std.id} | "
+        f"最严峻评级: {summ['worst_grade']} (红 {summ['red_hours_count']}h / 黄 {summ['yellow_hours_count']}h / 绿 {summ['green_hours_count']}h)",
+        fontsize=12,
+        fontweight="bold",
+    )
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=160)
+    plt.close(fig)
+
+    return {
+        "plot_type": "qsts_24h",
+        "path": str(output_path.resolve()),
+        "qsts_id": qsts_record["qsts_id"],
+        "run_id": qsts_record["worst_hour_run_id"],
+        "run_ids": [qsts_record["worst_hour_run_id"]],
+        "feeder_id": qsts_record["feeder_id"],
+        "standard_profile": std.id,
+    }
+
+
 def plot_grid_diagnostics(
     engine: OpenDSSEngine,
     run_ids: list[str],
     plot_type: str = "voltage_profile",
     output_dir: Path | None = None,
     hosting_result: dict[str, Any] | None = None,
+    qsts_record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Unified plotting entry enforcing valid run_id verification (thread-safe)."""
     out_dir = output_dir or DEFAULT_OUTPUT_DIR
     with _PLOT_LOCK:
+        if plot_type == "qsts_24h":
+            if not qsts_record:
+                raise SimulationError(
+                    code="MISSING_QSTS_RESULT",
+                    message="绘制 qsts_24h 图表需要先执行 run_qsts_24h 时序仿真。",
+                )
+            worst_snap = engine.store.require(qsts_record["worst_hour_run_id"])
+            std = snapshot_standard(worst_snap)
+            return plot_qsts_24h(qsts_record, out_dir / f"qsts_24h_{qsts_record['qsts_id']}.png", std)
+
         snaps = [engine.store.require(rid) for rid in run_ids]
         if plot_type == "hosting_curve":
             if not hosting_result:
@@ -329,5 +443,5 @@ def plot_grid_diagnostics(
 
         raise SimulationError(
             code="INVALID_PLOT_TYPE",
-            message=f"不支持的 plot_type='{plot_type}'，可选: voltage_profile, mitigation_compare, hosting_curve。",
+            message=f"不支持的 plot_type='{plot_type}'，可选: voltage_profile, mitigation_compare, hosting_curve, qsts_24h。",
         )
