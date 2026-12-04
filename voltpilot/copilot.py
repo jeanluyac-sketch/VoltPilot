@@ -26,6 +26,16 @@ MODEL_PROVIDER_PRESETS: dict[str, dict[str, str]] = {
         "default_model": "glm-4-flash",
         "env_var": "ZHIPU_API_KEY",
     },
+    "OpenRouter (Kimi / GLM / MiniMax / Step / MiMo / Qwen)": {
+        "base_url": "https://openrouter.ai/api/v1",
+        "default_model": "z-ai/glm-4.6v",
+        "env_var": "OPENROUTER_API_KEY",
+    },
+    "Agnes AI Hub": {
+        "base_url": "https://apihub.agnes-ai.com/v1",
+        "default_model": "agnes-2.5-flash",
+        "env_var": "AGNES_API_KEY",
+    },
     "通义千问 Qwen (DashScope)": {
         "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "default_model": "qwen-plus",

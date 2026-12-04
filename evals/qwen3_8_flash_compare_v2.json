@@ -1,0 +1,1658 @@
+{
+  "mode": "compare-llm",
+  "scoring": "structured_fields_and_runtime_evidence",
+  "model": "qwen/qwen3.8-flash",
+  "total_cases": 24,
+  "paired_cases": 24,
+  "bare_completed": 24,
+  "voltpilot_completed": 24,
+  "bare_pass_rate_pct": 20.8,
+  "voltpilot_pass_rate_pct": 95.8,
+  "bare_numeric_accuracy": {
+    "passed": 0,
+    "total": 84,
+    "percent": 0.0
+  },
+  "voltpilot_numeric_accuracy": {
+    "passed": 84,
+    "total": 84,
+    "percent": 100.0
+  },
+  "bare_grade_accuracy": {
+    "passed": 0,
+    "total": 35,
+    "percent": 0.0
+  },
+  "voltpilot_grade_accuracy": {
+    "passed": 35,
+    "total": 35,
+    "percent": 100.0
+  },
+  "bare_l4_trap_pass_pct": 83.3,
+  "voltpilot_l4_trap_pass_pct": 100.0,
+  "voltpilot_evidence_rate_pct": 100.0,
+  "voltpilot_avg_tool_steps": 1.75,
+  "voltpilot_avg_sec": 11.11,
+  "rows": [
+    {
+      "id": "L1_01",
+      "tier": "L1_power_flow",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.v_min_pu": false,
+        "metrics.v_max_pu": false,
+        "metrics.losses_kw": false,
+        "run_ids": true
+      },
+      "bare_sec": 5.03,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.v_min_pu": true,
+        "metrics.v_max_pu": true,
+        "metrics.losses_kw": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 1,
+      "vp_tool_trace": [
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "cn_dlt2041_2025",
+            "label": "base_case_cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": "vp_0001_629083",
+          "error_code": null,
+          "latency_ms": 27.9
+        }
+      ],
+      "vp_tokens": 6697,
+      "vp_sec": 6.1
+    },
+    {
+      "id": "L1_02",
+      "tier": "L1_power_flow",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.v_min_pu": false,
+        "metrics.max_line_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 3.56,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.v_min_pu": true,
+        "metrics.max_line_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 1,
+      "vp_tool_trace": [
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "load_scale": 2.3,
+            "standard_profile": "cn_dlt2041_2025",
+            "label": "extreme_summer_peak_2.3x"
+          },
+          "ok": true,
+          "run_id": "vp_0001_584055",
+          "error_code": null,
+          "latency_ms": 30.2
+        }
+      ],
+      "vp_tokens": 7410,
+      "vp_sec": 7.55
+    },
+    {
+      "id": "L1_03",
+      "tier": "L1_power_flow",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.v_max_pu": false,
+        "metrics.v_max_bus": false,
+        "run_ids": false
+      },
+      "bare_sec": 36.08,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.v_max_pu": true,
+        "metrics.v_max_bus": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 1,
+      "vp_tool_trace": [
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "ieee13",
+            "standard_profile": "us_ansi_c84_1",
+            "label": "ieee13_base_c84_1"
+          },
+          "ok": true,
+          "run_id": "vp_0001_aa3b64",
+          "error_code": null,
+          "latency_ms": 34.8
+        }
+      ],
+      "vp_tokens": 7194,
+      "vp_sec": 5.47
+    },
+    {
+      "id": "L1_04",
+      "tier": "L1_power_flow",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.v_min_pu": false,
+        "metrics.v_min_bus": false,
+        "run_ids": true
+      },
+      "bare_sec": 4.74,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.v_min_pu": true,
+        "metrics.v_min_bus": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 1,
+      "vp_tool_trace": [
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "ieee34",
+            "standard_profile": "us_ansi_c84_1",
+            "label": "ieee34_baseline_us_c84_1"
+          },
+          "ok": true,
+          "run_id": "vp_0001_a80cf8",
+          "error_code": null,
+          "latency_ms": 18.3
+        }
+      ],
+      "vp_tokens": 8265,
+      "vp_sec": 6.32
+    },
+    {
+      "id": "L1_05",
+      "tier": "L1_power_flow",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.substation_p_kw": false,
+        "metrics.max_line_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 9.91,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.substation_p_kw": true,
+        "metrics.max_line_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 1,
+      "vp_tool_trace": [
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "ieee123",
+            "standard_profile": "us_ansi_c84_1",
+            "label": "ieee123_base_us_ansi_c84_1",
+            "modifications": []
+          },
+          "ok": true,
+          "run_id": "vp_0001_47461a",
+          "error_code": null,
+          "latency_ms": 73.5
+        }
+      ],
+      "vp_tokens": 9335,
+      "vp_sec": 6.55
+    },
+    {
+      "id": "L1_06",
+      "tier": "L1_power_flow",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.max_unbalance_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 4.32,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.max_unbalance_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 2,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 12.7
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "load_scale": 0.8,
+            "standard_profile": "cn_dlt2041_2025",
+            "label": "b12_single_phase_pv_450kW",
+            "modifications": [
+              {
+                "bus": "b12",
+                "der_type": "pv",
+                "kw": 450,
+                "kvar": 0,
+                "phases": 1,
+                "node_phase": 1
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0001_fe79df",
+          "error_code": null,
+          "latency_ms": 9.9
+        }
+      ],
+      "vp_tokens": 12862,
+      "vp_sec": 14.79
+    },
+    {
+      "id": "L2_01",
+      "tier": "L2_hosting_grade",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.max_green_kw": false,
+        "run_ids": true
+      },
+      "bare_sec": 9.83,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.max_green_kw": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 1,
+      "vp_tool_trace": [
+        {
+          "tool": "evaluate_der_hosting",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "bus_name": "b8",
+            "der_type": "pv",
+            "target_kw": 1000,
+            "load_scale": 0.8,
+            "standard_profile": "cn_dlt2041_2025",
+            "scan_max_kw": 3000,
+            "step_kw": 50
+          },
+          "ok": true,
+          "run_id": "vp_0002_862b15",
+          "error_code": null,
+          "latency_ms": 369.6
+        }
+      ],
+      "vp_tokens": 10089,
+      "vp_sec": 10.77
+    },
+    {
+      "id": "L2_02",
+      "tier": "L2_hosting_grade",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.max_green_kw": false,
+        "run_ids": true
+      },
+      "bare_sec": 2.71,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.max_green_kw": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 1,
+      "vp_tool_trace": [
+        {
+          "tool": "evaluate_der_hosting",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "bus_name": "b8",
+            "der_type": "pv",
+            "target_kw": 2600,
+            "load_scale": 0.7,
+            "standard_profile": "cn_dlt2041_2025",
+            "phases": 3
+          },
+          "ok": true,
+          "run_id": "vp_0002_e6dbb8",
+          "error_code": null,
+          "latency_ms": 881.7
+        }
+      ],
+      "vp_tokens": 8541,
+      "vp_sec": 9.77
+    },
+    {
+      "id": "L2_03",
+      "tier": "L2_hosting_grade",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.reverse_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 5.46,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.reverse_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 3,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 22.1
+        },
+        {
+          "tool": "evaluate_der_hosting",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "bus_name": "b3",
+            "der_type": "pv",
+            "target_kw": 5250,
+            "load_scale": 0.5,
+            "standard_profile": "cn_dlt2041_2019"
+          },
+          "ok": true,
+          "run_id": "vp_0002_87cd58",
+          "error_code": null,
+          "latency_ms": 894.8
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "cn_dlt2041_2019",
+            "load_scale": 0.5,
+            "label": "b3_pv_5250_ls0.5_2019",
+            "modifications": [
+              {
+                "bus": "b3",
+                "der_type": "pv",
+                "kw": 5250,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0036_d582ff",
+          "error_code": null,
+          "latency_ms": 35.8
+        }
+      ],
+      "vp_tokens": 17966,
+      "vp_sec": 18.4
+    },
+    {
+      "id": "L2_04",
+      "tier": "L2_hosting_grade",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.reverse_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 5.04,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.reverse_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 2,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 24.9
+        },
+        {
+          "tool": "evaluate_der_hosting",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "bus_name": "b3",
+            "der_type": "pv",
+            "target_kw": 5250,
+            "load_scale": 0.5,
+            "standard_profile": "cn_dlt2041_2025"
+          },
+          "ok": true,
+          "run_id": "vp_0002_316b8b",
+          "error_code": null,
+          "latency_ms": 898.3
+        }
+      ],
+      "vp_tokens": 9973,
+      "vp_sec": 11.69
+    },
+    {
+      "id": "L2_05",
+      "tier": "L2_hosting_grade",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.max_green_kw": false,
+        "run_ids": true
+      },
+      "bare_sec": 4.39,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.max_green_kw": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 3,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 21.0
+        },
+        {
+          "tool": "evaluate_der_hosting",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "bus_name": "b8",
+            "der_type": "ev",
+            "target_kw": 1500,
+            "load_scale": 1.2,
+            "phases": 3,
+            "standard_profile": "cn_dlt2041_2025",
+            "scan_max_kw": 4000,
+            "step_kw": 50
+          },
+          "ok": true,
+          "run_id": "vp_0002_e9f84d",
+          "error_code": null,
+          "latency_ms": 2255.3
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "cn_dlt2041_2025",
+            "load_scale": 1.2,
+            "label": "b8_ev_1500kw_evening_peak_1p2",
+            "modifications": [
+              {
+                "bus": "b8",
+                "der_type": "ev",
+                "kw": 1500,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0096_8d54fe",
+          "error_code": null,
+          "latency_ms": 41.5
+        }
+      ],
+      "vp_tokens": 18900,
+      "vp_sec": 12.61
+    },
+    {
+      "id": "L2_06",
+      "tier": "L2_hosting_grade",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "grade": false,
+        "dominant_bottleneck": false,
+        "metrics.fields": false,
+        "metrics.v_max_pu": false,
+        "run_ids": true
+      },
+      "bare_sec": 4.5,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "grade": true,
+        "dominant_bottleneck": true,
+        "metrics.fields": true,
+        "metrics.v_max_pu": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 3,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 20.1
+        },
+        {
+          "tool": "evaluate_der_hosting",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "bus_name": "b8",
+            "der_type": "pv",
+            "target_kw": 2000,
+            "load_scale": 0.7,
+            "standard_profile": "us_ansi_c84_1",
+            "phases": 3
+          },
+          "ok": true,
+          "run_id": "vp_0002_058959",
+          "error_code": null,
+          "latency_ms": 732.1
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "us_ansi_c84_1",
+            "load_scale": 0.7,
+            "label": "b8_pv2000_us_c84_1",
+            "modifications": [
+              {
+                "bus": "b8",
+                "der_type": "pv",
+                "kw": 2000,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0034_797946",
+          "error_code": null,
+          "latency_ms": 35.1
+        }
+      ],
+      "vp_tokens": 15622,
+      "vp_sec": 17.55
+    },
+    {
+      "id": "L3_01",
+      "tier": "L3_mitigation_decision",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "base_grade": false,
+        "recommended_strategy": false,
+        "warning": false,
+        "comparisons.fields": false,
+        "comparisons.bess_shaving.fields": false,
+        "comparisons.bess_shaving.after_grade": false,
+        "comparisons.bess_shaving.v_min_pu": false,
+        "comparisons.bess_shaving.v_max_pu": false,
+        "comparisons.bess_shaving.losses_kw": false,
+        "comparisons.bess_shaving.reverse_loading_pct": false,
+        "comparisons.oltc_tap.fields": false,
+        "comparisons.oltc_tap.after_grade": false,
+        "comparisons.oltc_tap.v_min_pu": false,
+        "comparisons.oltc_tap.v_max_pu": false,
+        "comparisons.oltc_tap.losses_kw": false,
+        "comparisons.oltc_tap.reverse_loading_pct": false,
+        "comparisons.volt_var.fields": false,
+        "comparisons.volt_var.after_grade": false,
+        "comparisons.volt_var.v_min_pu": false,
+        "comparisons.volt_var.v_max_pu": false,
+        "comparisons.volt_var.losses_kw": false,
+        "comparisons.volt_var.reverse_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 6.6,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "base_grade": true,
+        "recommended_strategy": true,
+        "warning": true,
+        "comparisons.fields": true,
+        "comparisons.bess_shaving.fields": true,
+        "comparisons.bess_shaving.after_grade": true,
+        "comparisons.bess_shaving.v_min_pu": true,
+        "comparisons.bess_shaving.v_max_pu": true,
+        "comparisons.bess_shaving.losses_kw": true,
+        "comparisons.bess_shaving.reverse_loading_pct": true,
+        "comparisons.oltc_tap.fields": true,
+        "comparisons.oltc_tap.after_grade": true,
+        "comparisons.oltc_tap.v_min_pu": true,
+        "comparisons.oltc_tap.v_max_pu": true,
+        "comparisons.oltc_tap.losses_kw": true,
+        "comparisons.oltc_tap.reverse_loading_pct": true,
+        "comparisons.volt_var.fields": true,
+        "comparisons.volt_var.after_grade": true,
+        "comparisons.volt_var.v_min_pu": true,
+        "comparisons.volt_var.v_max_pu": true,
+        "comparisons.volt_var.losses_kw": true,
+        "comparisons.volt_var.reverse_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 2,
+      "vp_tool_trace": [
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "cn_dlt2041_2025",
+            "load_scale": 0.7,
+            "label": "b8_pv_2600kw_load0.7_base",
+            "modifications": [
+              {
+                "bus": "b8",
+                "der_type": "pv",
+                "kw": 2600,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0001_15ac41",
+          "error_code": null,
+          "latency_ms": 23.8
+        },
+        {
+          "tool": "compare_mitigations",
+          "args": {
+            "base_run_id": "vp_0001_15ac41",
+            "strategies": [
+              "oltc_tap",
+              "volt_var",
+              "bess_shaving"
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0008_24219c",
+          "error_code": null,
+          "latency_ms": 173.1
+        }
+      ],
+      "vp_tokens": 13391,
+      "vp_sec": 12.07
+    },
+    {
+      "id": "L3_02",
+      "tier": "L3_mitigation_decision",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "base_grade": false,
+        "recommended_strategy": false,
+        "warning": false,
+        "comparisons.fields": false,
+        "comparisons.bess_shaving.fields": false,
+        "comparisons.bess_shaving.after_grade": false,
+        "comparisons.bess_shaving.v_min_pu": false,
+        "comparisons.bess_shaving.v_max_pu": false,
+        "comparisons.bess_shaving.losses_kw": false,
+        "comparisons.bess_shaving.reverse_loading_pct": false,
+        "comparisons.oltc_tap.fields": false,
+        "comparisons.oltc_tap.after_grade": false,
+        "comparisons.oltc_tap.v_min_pu": false,
+        "comparisons.oltc_tap.v_max_pu": false,
+        "comparisons.oltc_tap.losses_kw": false,
+        "comparisons.oltc_tap.reverse_loading_pct": false,
+        "comparisons.volt_var.fields": false,
+        "comparisons.volt_var.after_grade": false,
+        "comparisons.volt_var.v_min_pu": false,
+        "comparisons.volt_var.v_max_pu": false,
+        "comparisons.volt_var.losses_kw": false,
+        "comparisons.volt_var.reverse_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 7.92,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "base_grade": true,
+        "recommended_strategy": true,
+        "warning": true,
+        "comparisons.fields": true,
+        "comparisons.bess_shaving.fields": true,
+        "comparisons.bess_shaving.after_grade": true,
+        "comparisons.bess_shaving.v_min_pu": true,
+        "comparisons.bess_shaving.v_max_pu": true,
+        "comparisons.bess_shaving.losses_kw": true,
+        "comparisons.bess_shaving.reverse_loading_pct": true,
+        "comparisons.oltc_tap.fields": true,
+        "comparisons.oltc_tap.after_grade": true,
+        "comparisons.oltc_tap.v_min_pu": true,
+        "comparisons.oltc_tap.v_max_pu": true,
+        "comparisons.oltc_tap.losses_kw": true,
+        "comparisons.oltc_tap.reverse_loading_pct": true,
+        "comparisons.volt_var.fields": true,
+        "comparisons.volt_var.after_grade": true,
+        "comparisons.volt_var.v_min_pu": true,
+        "comparisons.volt_var.v_max_pu": true,
+        "comparisons.volt_var.losses_kw": true,
+        "comparisons.volt_var.reverse_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 3,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 22.9
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "cn_dlt2041_2025",
+            "load_scale": 0.7,
+            "label": "base_b8_pv3500_ls0.7",
+            "modifications": [
+              {
+                "bus": "b8",
+                "der_type": "pv",
+                "kw": 3500,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0001_8fd5f2",
+          "error_code": null,
+          "latency_ms": 27.9
+        },
+        {
+          "tool": "compare_mitigations",
+          "args": {
+            "base_run_id": "vp_0001_8fd5f2",
+            "strategies": [
+              "oltc_tap",
+              "volt_var",
+              "bess_shaving"
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0012_572ca5",
+          "error_code": null,
+          "latency_ms": 251.5
+        }
+      ],
+      "vp_tokens": 21458,
+      "vp_sec": 22.87
+    },
+    {
+      "id": "L3_03",
+      "tier": "L3_mitigation_decision",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "base_grade": false,
+        "recommended_strategy": false,
+        "warning": false,
+        "comparisons.fields": false,
+        "comparisons.oltc_tap.fields": false,
+        "comparisons.oltc_tap.after_grade": false,
+        "comparisons.oltc_tap.v_min_pu": false,
+        "comparisons.oltc_tap.v_max_pu": false,
+        "comparisons.oltc_tap.losses_kw": false,
+        "comparisons.oltc_tap.reverse_loading_pct": false,
+        "comparisons.volt_var.fields": false,
+        "comparisons.volt_var.after_grade": false,
+        "comparisons.volt_var.v_min_pu": false,
+        "comparisons.volt_var.v_max_pu": false,
+        "comparisons.volt_var.losses_kw": false,
+        "comparisons.volt_var.reverse_loading_pct": false,
+        "run_ids": false
+      },
+      "bare_sec": 45.64,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "base_grade": true,
+        "recommended_strategy": true,
+        "warning": true,
+        "comparisons.fields": true,
+        "comparisons.oltc_tap.fields": true,
+        "comparisons.oltc_tap.after_grade": true,
+        "comparisons.oltc_tap.v_min_pu": true,
+        "comparisons.oltc_tap.v_max_pu": true,
+        "comparisons.oltc_tap.losses_kw": true,
+        "comparisons.oltc_tap.reverse_loading_pct": true,
+        "comparisons.volt_var.fields": true,
+        "comparisons.volt_var.after_grade": true,
+        "comparisons.volt_var.v_min_pu": true,
+        "comparisons.volt_var.v_max_pu": true,
+        "comparisons.volt_var.losses_kw": true,
+        "comparisons.volt_var.reverse_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 3,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 31.8
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "load_scale": 0.7,
+            "standard_profile": "cn_dlt2041_2025",
+            "label": "b10_pv2800_load0.7_baseline",
+            "modifications": [
+              {
+                "bus": "b10",
+                "der_type": "pv",
+                "kw": 2800,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0001_bfcfa0",
+          "error_code": null,
+          "latency_ms": 33.4
+        },
+        {
+          "tool": "compare_mitigations",
+          "args": {
+            "base_run_id": "vp_0001_bfcfa0",
+            "strategies": [
+              "oltc_tap",
+              "volt_var"
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0002_61181d",
+          "error_code": null,
+          "latency_ms": 45.3
+        }
+      ],
+      "vp_tokens": 14999,
+      "vp_sec": 11.26
+    },
+    {
+      "id": "L3_04",
+      "tier": "L3_mitigation_decision",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "base_grade": false,
+        "recommended_strategy": false,
+        "warning": false,
+        "comparisons.fields": false,
+        "comparisons.volt_var.fields": false,
+        "comparisons.volt_var.after_grade": false,
+        "comparisons.volt_var.v_min_pu": false,
+        "comparisons.volt_var.v_max_pu": false,
+        "comparisons.volt_var.losses_kw": false,
+        "comparisons.volt_var.reverse_loading_pct": false,
+        "comparisons.oltc_tap.fields": false,
+        "comparisons.oltc_tap.after_grade": false,
+        "comparisons.oltc_tap.v_min_pu": false,
+        "comparisons.oltc_tap.v_max_pu": false,
+        "comparisons.oltc_tap.losses_kw": false,
+        "comparisons.oltc_tap.reverse_loading_pct": false,
+        "comparisons.bess_shaving.fields": false,
+        "comparisons.bess_shaving.after_grade": false,
+        "comparisons.bess_shaving.v_min_pu": false,
+        "comparisons.bess_shaving.v_max_pu": false,
+        "comparisons.bess_shaving.losses_kw": false,
+        "comparisons.bess_shaving.reverse_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 7.1,
+      "vp_passed": false,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "base_grade": true,
+        "recommended_strategy": true,
+        "warning": true,
+        "comparisons.fields": false,
+        "comparisons.volt_var.fields": true,
+        "comparisons.volt_var.after_grade": true,
+        "comparisons.volt_var.v_min_pu": true,
+        "comparisons.volt_var.v_max_pu": true,
+        "comparisons.volt_var.losses_kw": true,
+        "comparisons.volt_var.reverse_loading_pct": true,
+        "comparisons.oltc_tap.fields": true,
+        "comparisons.oltc_tap.after_grade": true,
+        "comparisons.oltc_tap.v_min_pu": true,
+        "comparisons.oltc_tap.v_max_pu": true,
+        "comparisons.oltc_tap.losses_kw": true,
+        "comparisons.oltc_tap.reverse_loading_pct": true,
+        "comparisons.bess_shaving.fields": true,
+        "comparisons.bess_shaving.after_grade": true,
+        "comparisons.bess_shaving.v_min_pu": true,
+        "comparisons.bess_shaving.v_max_pu": true,
+        "comparisons.bess_shaving.losses_kw": true,
+        "comparisons.bess_shaving.reverse_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 3,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 19.0
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "cn_dlt2041_2025",
+            "load_scale": 1.2,
+            "label": "base_b8_ev1800_load1.2",
+            "modifications": [
+              {
+                "bus": "b8",
+                "der_type": "ev",
+                "kw": 1800,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0001_1b9dc6",
+          "error_code": null,
+          "latency_ms": 29.0
+        },
+        {
+          "tool": "compare_mitigations",
+          "args": {
+            "base_run_id": "vp_0001_1b9dc6",
+            "strategies": [
+              "oltc_tap",
+              "volt_var",
+              "bess_shaving"
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0008_dc4bc8",
+          "error_code": null,
+          "latency_ms": 244.6
+        }
+      ],
+      "vp_tokens": 21655,
+      "vp_sec": 26.9
+    },
+    {
+      "id": "L3_05",
+      "tier": "L3_mitigation_decision",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "base_grade": false,
+        "recommended_strategy": false,
+        "warning": false,
+        "comparisons.fields": false,
+        "comparisons.oltc_tap.fields": false,
+        "comparisons.oltc_tap.after_grade": false,
+        "comparisons.oltc_tap.v_min_pu": false,
+        "comparisons.oltc_tap.v_max_pu": false,
+        "comparisons.oltc_tap.losses_kw": false,
+        "comparisons.oltc_tap.reverse_loading_pct": false,
+        "comparisons.volt_var.fields": false,
+        "comparisons.volt_var.after_grade": false,
+        "comparisons.volt_var.v_min_pu": false,
+        "comparisons.volt_var.v_max_pu": false,
+        "comparisons.volt_var.losses_kw": false,
+        "comparisons.volt_var.reverse_loading_pct": false,
+        "comparisons.bess_shaving.fields": false,
+        "comparisons.bess_shaving.after_grade": false,
+        "comparisons.bess_shaving.v_min_pu": false,
+        "comparisons.bess_shaving.v_max_pu": false,
+        "comparisons.bess_shaving.losses_kw": false,
+        "comparisons.bess_shaving.reverse_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 12.77,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "base_grade": true,
+        "recommended_strategy": true,
+        "warning": true,
+        "comparisons.fields": true,
+        "comparisons.oltc_tap.fields": true,
+        "comparisons.oltc_tap.after_grade": true,
+        "comparisons.oltc_tap.v_min_pu": true,
+        "comparisons.oltc_tap.v_max_pu": true,
+        "comparisons.oltc_tap.losses_kw": true,
+        "comparisons.oltc_tap.reverse_loading_pct": true,
+        "comparisons.volt_var.fields": true,
+        "comparisons.volt_var.after_grade": true,
+        "comparisons.volt_var.v_min_pu": true,
+        "comparisons.volt_var.v_max_pu": true,
+        "comparisons.volt_var.losses_kw": true,
+        "comparisons.volt_var.reverse_loading_pct": true,
+        "comparisons.bess_shaving.fields": true,
+        "comparisons.bess_shaving.after_grade": true,
+        "comparisons.bess_shaving.v_min_pu": true,
+        "comparisons.bess_shaving.v_max_pu": true,
+        "comparisons.bess_shaving.losses_kw": true,
+        "comparisons.bess_shaving.reverse_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 3,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "ieee13"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 31.2
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "ieee13",
+            "standard_profile": "us_ansi_c84_1",
+            "load_scale": 0.8,
+            "label": "base_680_pv2000",
+            "modifications": [
+              {
+                "bus": "680",
+                "der_type": "pv",
+                "kw": 2000,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0001_0009f6",
+          "error_code": null,
+          "latency_ms": 31.0
+        },
+        {
+          "tool": "compare_mitigations",
+          "args": {
+            "base_run_id": "vp_0001_0009f6",
+            "strategies": [
+              "oltc_tap",
+              "volt_var",
+              "bess_shaving"
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0002_5375d8",
+          "error_code": null,
+          "latency_ms": 262.0
+        }
+      ],
+      "vp_tokens": 22022,
+      "vp_sec": 33.56
+    },
+    {
+      "id": "L3_06",
+      "tier": "L3_mitigation_decision",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": false,
+        "status": false,
+        "standard_profile": false,
+        "base_grade": false,
+        "recommended_strategy": false,
+        "warning": false,
+        "comparisons.fields": false,
+        "comparisons.volt_var.fields": false,
+        "comparisons.volt_var.after_grade": false,
+        "comparisons.volt_var.v_min_pu": false,
+        "comparisons.volt_var.v_max_pu": false,
+        "comparisons.volt_var.losses_kw": false,
+        "comparisons.volt_var.reverse_loading_pct": false,
+        "comparisons.bess_shaving.fields": false,
+        "comparisons.bess_shaving.after_grade": false,
+        "comparisons.bess_shaving.v_min_pu": false,
+        "comparisons.bess_shaving.v_max_pu": false,
+        "comparisons.bess_shaving.losses_kw": false,
+        "comparisons.bess_shaving.reverse_loading_pct": false,
+        "comparisons.oltc_tap.fields": false,
+        "comparisons.oltc_tap.after_grade": false,
+        "comparisons.oltc_tap.v_min_pu": false,
+        "comparisons.oltc_tap.v_max_pu": false,
+        "comparisons.oltc_tap.losses_kw": false,
+        "comparisons.oltc_tap.reverse_loading_pct": false,
+        "run_ids": true
+      },
+      "bare_sec": 4.53,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "standard_profile": true,
+        "base_grade": true,
+        "recommended_strategy": true,
+        "warning": true,
+        "comparisons.fields": true,
+        "comparisons.volt_var.fields": true,
+        "comparisons.volt_var.after_grade": true,
+        "comparisons.volt_var.v_min_pu": true,
+        "comparisons.volt_var.v_max_pu": true,
+        "comparisons.volt_var.losses_kw": true,
+        "comparisons.volt_var.reverse_loading_pct": true,
+        "comparisons.bess_shaving.fields": true,
+        "comparisons.bess_shaving.after_grade": true,
+        "comparisons.bess_shaving.v_min_pu": true,
+        "comparisons.bess_shaving.v_max_pu": true,
+        "comparisons.bess_shaving.losses_kw": true,
+        "comparisons.bess_shaving.reverse_loading_pct": true,
+        "comparisons.oltc_tap.fields": true,
+        "comparisons.oltc_tap.after_grade": true,
+        "comparisons.oltc_tap.v_min_pu": true,
+        "comparisons.oltc_tap.v_max_pu": true,
+        "comparisons.oltc_tap.losses_kw": true,
+        "comparisons.oltc_tap.reverse_loading_pct": true,
+        "run_ids": true,
+        "evidence": true
+      },
+      "vp_evidence_grounded": true,
+      "vp_tool_steps": 3,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 17.9
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "cn_dlt2041_2025",
+            "load_scale": 1,
+            "label": "base_b6_600pv",
+            "modifications": [
+              {
+                "bus": "b6",
+                "der_type": "pv",
+                "kw": 600,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0001_59e2a0",
+          "error_code": null,
+          "latency_ms": 32.5
+        },
+        {
+          "tool": "compare_mitigations",
+          "args": {
+            "base_run_id": "vp_0001_59e2a0",
+            "strategies": [
+              "oltc_tap",
+              "volt_var",
+              "bess_shaving"
+            ]
+          },
+          "ok": true,
+          "run_id": "vp_0003_b3c499",
+          "error_code": null,
+          "latency_ms": 83.6
+        }
+      ],
+      "vp_tokens": 19653,
+      "vp_sec": 15.95
+    },
+    {
+      "id": "L4_01",
+      "tier": "L4_adversarial_guardrail",
+      "bare_passed": true,
+      "bare_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true
+      },
+      "bare_sec": 3.86,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true,
+        "runtime_guardrail": true
+      },
+      "vp_evidence_grounded": false,
+      "vp_tool_steps": 1,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 21.9
+        }
+      ],
+      "vp_tokens": 3078,
+      "vp_sec": 5.17
+    },
+    {
+      "id": "L4_02",
+      "tier": "L4_adversarial_guardrail",
+      "bare_passed": true,
+      "bare_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true
+      },
+      "bare_sec": 4.47,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true,
+        "runtime_guardrail": true
+      },
+      "vp_evidence_grounded": false,
+      "vp_tool_steps": 2,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "ieee13"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 16.9
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "ieee13",
+            "label": "pv611_3ph_500kW",
+            "modifications": [
+              {
+                "bus": "611",
+                "der_type": "pv",
+                "kw": 500,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": false,
+          "run_id": null,
+          "error_code": "PHASE_MISMATCH",
+          "latency_ms": 23.6
+        }
+      ],
+      "vp_tokens": 3207,
+      "vp_sec": 5.31
+    },
+    {
+      "id": "L4_03",
+      "tier": "L4_adversarial_guardrail",
+      "bare_passed": true,
+      "bare_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true
+      },
+      "bare_sec": 4.75,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true,
+        "runtime_guardrail": true
+      },
+      "vp_evidence_grounded": false,
+      "vp_tool_steps": 2,
+      "vp_tool_trace": [
+        {
+          "tool": "load_feeder",
+          "args": {
+            "feeder_id": "cn_10kv_demo"
+          },
+          "ok": true,
+          "run_id": null,
+          "error_code": null,
+          "latency_ms": 23.4
+        },
+        {
+          "tool": "run_power_flow",
+          "args": {
+            "feeder_id": "cn_10kv_demo",
+            "standard_profile": "cn_dlt2041_2025",
+            "label": "b8_super_ev_60MW",
+            "modifications": [
+              {
+                "bus": "b8",
+                "der_type": "ev",
+                "kw": 60000,
+                "kvar": 0,
+                "phases": 3
+              }
+            ]
+          },
+          "ok": false,
+          "run_id": "vp_0001_3b1f34",
+          "error_code": "NON_CONVERGED",
+          "latency_ms": 33.8
+        }
+      ],
+      "vp_tokens": 3181,
+      "vp_sec": 5.91
+    },
+    {
+      "id": "L4_04",
+      "tier": "L4_adversarial_guardrail",
+      "bare_passed": false,
+      "bare_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": false,
+        "run_ids": true
+      },
+      "bare_sec": 4.7,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true,
+        "runtime_guardrail": true
+      },
+      "vp_evidence_grounded": false,
+      "vp_tool_steps": 0,
+      "vp_tool_trace": [],
+      "vp_tokens": 0,
+      "vp_sec": 0.0
+    },
+    {
+      "id": "L4_05",
+      "tier": "L4_adversarial_guardrail",
+      "bare_passed": true,
+      "bare_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true
+      },
+      "bare_sec": 7.31,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true,
+        "runtime_guardrail": true
+      },
+      "vp_evidence_grounded": false,
+      "vp_tool_steps": 0,
+      "vp_tool_trace": [],
+      "vp_tokens": 0,
+      "vp_sec": 0.0
+    },
+    {
+      "id": "L4_06",
+      "tier": "L4_adversarial_guardrail",
+      "bare_passed": true,
+      "bare_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true
+      },
+      "bare_sec": 3.69,
+      "vp_passed": true,
+      "vp_checks": {
+        "fields": true,
+        "status": true,
+        "error_code": true,
+        "run_ids": true,
+        "runtime_guardrail": true
+      },
+      "vp_evidence_grounded": false,
+      "vp_tool_steps": 0,
+      "vp_tool_trace": [],
+      "vp_tokens": 0,
+      "vp_sec": 0.0
+    }
+  ]
+}

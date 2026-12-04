@@ -140,6 +140,8 @@ def run_verify_ground_truth(cases_path: Path = CASES_PATH) -> dict[str, Any]:
 PROVIDER_SHORTCUTS: dict[str, tuple[str, str, str]] = {
     "deepseek": ("https://api.deepseek.com", "deepseek-flash", "DEEPSEEK_API_KEY"),
     "glm": ("https://open.bigmodel.cn/api/paas/v4", "glm-4-flash", "ZHIPU_API_KEY"),
+    "openrouter": ("https://openrouter.ai/api/v1", "z-ai/glm-4.6v", "OPENROUTER_API_KEY"),
+    "agnes": ("https://apihub.agnes-ai.com/v1", "agnes-2.5-flash", "AGNES_API_KEY"),
     "qwen": ("https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", "DASHSCOPE_API_KEY"),
     "doubao": ("https://ark.cn-beijing.volces.com/api/v3", "doubao-1-5-pro-32k-250115", "ARK_API_KEY"),
     "openai": ("https://api.openai.com/v1", "gpt-4o-mini", "OPENAI_API_KEY"),

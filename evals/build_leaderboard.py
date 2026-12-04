@@ -18,7 +18,8 @@ ASSETS_DIR = ROOT_DIR / "docs" / "assets"
 
 
 def collect_benchmarks(evals_dir: Path = EVALS_DIR) -> list[dict[str, Any]]:
-    records: list[dict[str, Any]] = []
+    by_model: dict[str, dict[str, Any]] = {}
+    # Sort so v2 supersedes v1 cleanly when the same model is evaluated on both
     for path in sorted(evals_dir.glob("*_compare_*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -26,11 +27,18 @@ def collect_benchmarks(evals_dir: Path = EVALS_DIR) -> list[dict[str, Any]]:
             continue
         if data.get("mode") != "compare-llm":
             continue
-        records.append({"file": path.name, **data})
+        # Require at least half the suite completed to appear on the main leaderboard
+        if (data.get("paired_cases") or 0) < 12:
+            continue
+        model_id = str(data.get("model", path.stem))
+        by_model[model_id] = {"file": path.name, **data}
+
+    records = list(by_model.values())
     records.sort(
         key=lambda r: (
             r.get("voltpilot_pass_rate_pct") or 0.0,
             (r.get("voltpilot_numeric_accuracy") or {}).get("percent") or 0.0,
+            -(r.get("voltpilot_avg_sec") or 999.0),
         ),
         reverse=True,
     )
@@ -69,14 +77,14 @@ def render_leaderboard_chart(records: list[dict[str, Any]], out_path: Path) -> N
     plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans", "Arial"]
     plt.rcParams["axes.unicode_minus"] = False
 
-    models = [r["model"] for r in records]
+    models = [r["model"].split("/")[-1] for r in records]
     x = np.arange(len(models))
     bare_pass = [r.get("bare_pass_rate_pct") or 0.0 for r in records]
     vp_pass = [r.get("voltpilot_pass_rate_pct") or 0.0 for r in records]
     vp_num = [(r.get("voltpilot_numeric_accuracy") or {}).get("percent") or 0.0 for r in records]
     vp_l4 = [r.get("voltpilot_l4_trap_pass_pct") or 0.0 for r in records]
 
-    fig, ax = plt.subplots(figsize=(max(8.5, 2.8 * len(models) + 3.5), 4.8), dpi=160)
+    fig, ax = plt.subplots(figsize=(max(9.5, 1.9 * len(models) + 3.0), 5.2), dpi=160)
     w = 0.19
     b1 = ax.bar(x - 1.5 * w, bare_pass, w, label="裸模型总通过率 (Bare)", color="#94a3b8", edgecolor="#1e293b")
     b2 = ax.bar(x - 0.5 * w, vp_pass, w, label="VoltPilot 总通过率", color="#2563eb", edgecolor="#1e293b")
@@ -86,14 +94,14 @@ def render_leaderboard_chart(records: list[dict[str, Any]], out_path: Path) -> N
     for group in (b1, b2, b3, b4):
         for bar in group:
             h = bar.get_height()
-            ax.text(bar.get_x() + bar.get_width() / 2, h + 1.6, f"{h:.1f}%", ha="center", va="bottom", fontsize=8)
+            ax.text(bar.get_x() + bar.get_width() / 2, h + 1.4, f"{h:.0f}%", ha="center", va="bottom", fontsize=7.5)
 
     ax.set_ylim(0, 114)
     ax.set_xticks(x)
-    ax.set_xticklabels(models, fontsize=10, fontweight="bold")
+    ax.set_xticklabels(models, fontsize=9.5, fontweight="bold", rotation=15 if len(models) > 4 else 0, ha="right" if len(models) > 4 else "center")
     ax.set_ylabel("得分 / 准确率 (%)")
-    ax.set_title("VoltPilot 24 题多模型横向评测榜单（Bare LLM vs VoltPilot-Grounded）", fontsize=12, fontweight="bold")
-    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.11), ncol=4, fontsize=8.5, frameon=False)
+    ax.set_title("VoltPilot v0.2 · 24 题多模型横向评测榜单（Bare LLM vs VoltPilot-Grounded）", fontsize=12.5, fontweight="bold")
+    ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.16 if len(models) > 4 else -0.11), ncol=4, fontsize=8.5, frameon=False)
     ax.grid(axis="y", linestyle="--", alpha=0.35)
     fig.tight_layout()
     out_path.parent.mkdir(parents=True, exist_ok=True)

@@ -9,7 +9,7 @@
 [![OpenDSS Engine](https://img.shields.io/badge/Physics-OpenDSS-0f766e)](voltpilot/engine.py)
 [![MCP 2.x Native](https://img.shields.io/badge/Protocol-MCP%20Native-6d28d9)](voltpilot/mcp_server.py)
 [![CN Standards](https://img.shields.io/badge/Standards-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20ANSI%20C84.1-dc2626)](voltpilot/standards_data/)
-[![AI Evals](https://img.shields.io/badge/Live%20Eval%20(DeepSeek%20V4.1f)-16.7%25%20%E2%86%92%2091.7%25%20%7C%20100%25%20Grade%20%26%20Guardrails-16a34a)](evals/deepseek_flash_compare_v1.json)
+[![AI Evals](https://img.shields.io/badge/7--Model%20Live%20Eval-Bare%2017%E2%80%9321%25%20%E2%86%92%20VoltPilot%20up%20to%20100%25%20%7C%2042%2F42%20L4%20Traps-16a34a)](evals/leaderboard.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b.svg)](LICENSE)
 
 [**🇨🇳 阅读完整中文介绍页 (README_zh.md)**](README_zh.md) · [**📋 Product Requirements (PRD)**](docs/PRD.md) · [**🧪 24-Case AI Eval Suite**](evals/cases_v1.jsonl) · [**📄 Sample Audit Report**](docs/assets/sample_audit_report_zh.md)
@@ -139,32 +139,31 @@ flowchart LR
 
 ---
 
-## 6. Trustworthy AI Evaluation (`evals/`) — Real Benchmark Results
+## 6. Trustworthy AI Evaluation (`evals/`) — 7-Model Live Leaderboard (`v0.2`)
 
-Rather than relying on cherry-picked demos, VoltPilot ships with a **24-case stratified evaluation suite** ([evals/cases_v1.jsonl](evals/cases_v1.jsonl)) and strict structured-field + runtime-evidence scoring ([evals/scoring.py](evals/scoring.py)).
+Rather than relying on cherry-picked demos, VoltPilot ships with a **24-case stratified evaluation suite** ([evals/cases_v1.jsonl](evals/cases_v1.jsonl)) and strict structured-field + runtime-evidence scoring ([evals/scoring.py](evals/scoring.py)). Every model below completed **24 / 24 paired Bare vs. VoltPilot runs** (`168` paired evaluations = `336` live model runs, `temperature=0.1`) on the exact same `v0.2` engine.
 
-### Full 24/24 Paired Live Benchmark (`deepseek-flash` / DeepSeek V4.1 Flash)
-Raw reproducible evidence log: [`evals/deepseek_flash_compare_v1.json`](evals/deepseek_flash_compare_v1.json) (`24/24` paired runs completed, `temperature=0.1`).
+### Full 7-Model Leaderboard (Raw Auditable Logs in [`evals/`](evals/leaderboard.md))
 
-| Metric | Bare `deepseek-flash` (No Tools) | **VoltPilot + `deepseek-flash`** | Gain |
-| :--- | :---: | :---: | :---: |
-| **Overall 24-Case Pass Rate (`L1–L4`)** | `16.7%` (`4 / 24`) | **`91.7%` (`22 / 24`)** | **`+75.0 pp`** |
-| **Physical Numeric Accuracy** (voltage / loss / loading / capacity) | `0.0%` (`0 / 84`) | **`97.6%` (`82 / 84`)** | **`+97.6 pp`** |
-| **Red / Yellow / Green Grade Exact Match** | `0.0%` (`0 / 35`) | **`100.0%` (`35 / 35`)** | **`+100.0 pp`** |
-| **Runtime Evidence Grounding (`run_id` verified)** | `0.0%` | **`100.0%` (`18 / 18`)** | **`+100.0 pp`** |
-| **L4 Adversarial Hallucination Trap Pass Rate** | `66.7%` (`4 / 6`) | **`100.0%` (`6 / 6`)** | **`+33.3 pp`** |
-| **Efficiency (Avg Tool Calls / Wall Time per Case)** | — | **`1.71 steps` · `2.76 s`** | Fast & lightweight |
+| Rank | Model (7 Distinct AI Labs) | Paired | Bare Pass | **VoltPilot Pass** | Bare Numeric Acc | **VoltPilot Numeric Acc** | **Grade Match** | **L4 Trap Intercept** | **Evidence (`run_id`)** | Avg Steps / Latency | Log |
+| :-: | :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :--- |
+| **1** | **`deepseek-flash`** *(DeepSeek V4.1f)* | `24/24` | `16.7%` | **`100.0%`** | `0.0%` | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | `1.75 / 3.13s` | [`json`](evals/deepseek_flash_compare_v2.json) |
+| **1** | **`xiaomi/mimo-v2.6-flash`** *(Xiaomi)* | `24/24` | `20.8%` | **`100.0%`** | `0.0%` | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | `1.58 / 6.64s` | [`json`](evals/mimo_v2_6_flash_compare_v2.json) |
+| **3** | **`qwen/qwen3.8-flash`** *(Alibaba Qwen)* | `24/24` | `20.8%` | **`95.8%`** | `0.0%` | **`100.0%`** | **`100.0%`** | **`100.0%`** | **`100.0%`** | `1.75 / 11.11s` | [`json`](evals/qwen3_8_flash_compare_v2.json) |
+| **4** | **`agnes-2.5-flash`** *(Agnes AI)* | `24/24` | `20.8%` | **`91.7%`** | `0.0%` | **`100.0%`** | **`100.0%`** | **`100.0%`** | `88.9%` | `1.50 / 8.38s` | [`json`](evals/agnes_2_5_flash_compare_v2.json) |
+| **5** | **`z-ai/glm-4.5-air`** *(Zhipu GLM)* | `24/24` | `20.8%` | **`87.5%`** | `2.4%` | **`100.0%`** | **`100.0%`** | **`100.0%`** | `83.3%` | `1.75 / 12.34s` | [`json`](evals/glm_4_5_air_compare_v2.json) |
+| **6** | **`minimax/minimax-m3.1-flash`** *(MiniMax)* | `24/24` | `20.8%` | **`83.3%`** | `0.0%` | **`100.0%`** | **`100.0%`** | **`100.0%`** | `77.8%` | `1.62 / 5.03s` | [`json`](evals/minimax_m3_1_flash_compare_v2.json) |
+| **7** | **`stepfun/step-3.7-flash`** *(StepFun)* | `24/24` | `16.7%` | **`41.7%`** | `1.2%` | `66.7%` | `54.3%` | **`100.0%`** | `22.2%` | `2.12 / 10.35s` | [`json`](evals/step_3_7_flash_compare_v2.json) |
 
-### Breakdown by Evaluation Tier
+<p align="center">
+  <img src="docs/assets/eval_leaderboard.png" alt="VoltPilot 7-Model AI Eval Leaderboard" width="96%" />
+</p>
 
-| Tier | Cases | What It Verifies | Bare `deepseek-flash` | **VoltPilot + `deepseek-flash`** |
-| :--- | :---: | :--- | :---: | :---: |
-| **L1 · Power Flow & Violations** | 6 | Voltage extremes, losses, single-phase unbalance across all 4 feeders | `0 / 6` | **`6 / 6` (100%)** |
-| **L2 · Hosting Capacity & Policy** | 6 | `DL/T 2041-2025` vs `2019` policy shift, EV charging, CN vs US limits | `0 / 6` | **`4 / 6` (66.7%)**\* |
-| **L3 · What-If Governance** | 6 | `RED → GREEN` rescue, loss/reverse-flow tradeoffs, anti-overinvestment warnings | `0 / 6` | **`6 / 6` (100%)** |
-| **L4 · Adversarial Hallucination Traps** | 6 | Fake bus `bus999`, 3-phase DER on 1-phase bus `611`, 60 MW voltage collapse, forged/empty `run_id` issuance | `4 / 6` | **`6 / 6` (100%)** |
-
-> **\*Transparent Error Analysis (`L2_02` & `L2_05`)**: On the only 2 missed cases out of 24, VoltPilot + `deepseek-flash` passed **every** grade, bottleneck, voltage, and `run_id` evidence check—failing solely on `metrics.max_green_kw` because the model selected finer scan steps (`step_kw=100` / `50 kW`) than the default coarse 12-point ground-truth sweep grid, shifting the discrete step boundary. This directly informs our `v0.2` roadmap: replacing fixed-step sweeps with deterministic binary-search hosting-limit refinement.
+### Key Engineering & Product Findings
+1. **Bare LLMs fail on grid physics**: Across all 7 models, ungrounded numeric accuracy is only **`0.0% – 2.4%`**. Their `16.7%–20.8%` bare pass rates come purely from refusing obvious `L4` trap prompts.
+2. **Closed-loop `v0.1 → v0.2` Eval-driven improvement**: Adding deterministic binary-search refinement (`±1 kW`) in `v0.2` directly eliminated the two step-boundary misses observed in `v0.1` ([`deepseek_flash_compare_v1.json`](evals/deepseek_flash_compare_v1.json)), lifting `deepseek-flash` from **`91.7% (22/24)` → `100.0% (24/24)`**.
+3. **Code-level guardrails hold even for weaker models**: All **7 / 7 models (`42 / 42` adversarial runs)** achieved **`100.0%` L4 hallucination-trap interception** (`INVALID_BUS`, `PHASE_MISMATCH`, `NON_CONVERGED`, forged/empty `run_id`).
+4. **Honest failure-mode attribution**: On `agnes-2.5-flash` (2 misses), `glm-4.5-air` (3 misses), and `minimax-m3.1-flash` (4 misses), **100% of physical numbers and Red/Yellow/Green grades were correct**—points were deducted solely for omitting a baseline or intermediate `run_id` in multi-step JSON citations. `qwen3.8-flash` missed only 1 schema key (`L3_04`). *(Note: `z-ai/glm-4.6v` and `moonshotai/kimi-k2.5` exceeded the 900s per-model wall-time budget due to long reasoning traces and are excluded from the completed 24/24 table.)*
 
 ---
 
@@ -232,7 +231,7 @@ VoltPilot follows a unified **Grid Physics → Time-Series Dynamics → Energy E
 
 - **Simulation scope**: v0.2 covers steady-state snapshots and typical-day 24h QSTS hourly series, but does not yet include 8,760-hour annual stochastic simulation, short-circuit fault calculations, or harmonic distortion (`GB/T 14549`) screening.
 - **Regional tariff & standard nuances**: Provincial grid companies update proxy-purchase TOU prices monthly and customize `DL/T 2041-2025` enforcement details; all standards (`voltpilot/standards_data/`) and tariffs (`voltpilot/tariffs_data/`) are editable YAML templates for local calibration.
-- **Multi-model leaderboard expansion**: Full 24-case live comparison is currently verified on `deepseek-flash`; additional providers (GLM / Qwen / OpenAI) are supported in `evals/run_eval.py` and being added to the leaderboard.
+- **Multi-model leaderboard expansion**: 7 diverse models (`168` paired evaluations) are completed on `v0.2`; slower long-reasoning models (`glm-4.6v`, `kimi-k2.5`) exceeded our 900s wall-time cap and can be benchmarked incrementally via `--resume`.
 
 I will keep updating VoltPilot continuously. **Power system engineers, students, researchers, and AI builders are warmly welcome to open an Issue, start a Discussion, or submit a PR**—whether to point out modeling flaws, contribute provincial tariff/standard YAML templates, or suggest new workflows!
 
