@@ -25,7 +25,8 @@ def test_mcp_server_exposes_all_six_tools_and_standards_resource() -> None:
         tools = await mcp_mod.mcp.list_tools()
         resources = await mcp_mod.mcp.list_resources()
         report_tool = next(tool for tool in tools if tool.name == "generate_audit_report")
-        assert report_tool.inputSchema["properties"]["include_plots"]["type"] == "boolean"
+        schema = getattr(report_tool, "input_schema", None) or report_tool.inputSchema
+        assert schema["properties"]["include_plots"]["type"] == "boolean"
         return [t.name for t in tools], [str(r.uri) for r in resources]
 
     tool_names, resource_uris = asyncio.run(_check())
@@ -139,3 +140,61 @@ def test_scoring_requires_snapshots_from_the_requested_scenario(tmp_path: Path) 
         )
         assert score["passed"] is passed
         assert score["evidence_grounded"] is passed
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        ("对比 2600 kW 光伏接入后的三种治理，评估储能效果。", None),
+        ("对比治理方案，按 0.6 MW 配建储能。", 600.0),
+        ("比较治理效果，储能额定功率为 750 kW。", 750.0),
+    ],
+)
+def test_copilot_uses_only_user_specified_bess_power(prompt: str, expected: float | None, tmp_path: Path) -> None:
+    svc = VoltPilotService(output_dir=tmp_path)
+    hosting = svc.evaluate_der_hosting(target_kw=2600, load_scale=0.7)
+    tool_call = SimpleNamespace(
+        id="compare",
+        function=SimpleNamespace(
+            name="compare_mitigations",
+            arguments=json.dumps({"base_run_id": hosting["run_id"], "bess_kw": 1234}),
+        ),
+    )
+    first = SimpleNamespace(content=None, tool_calls=[tool_call])
+    final = SimpleNamespace(content="Done.", tool_calls=None)
+    messages = iter([first, final])
+
+    def create(**_kwargs):
+        return SimpleNamespace(usage=None, choices=[SimpleNamespace(message=next(messages))])
+
+    copilot = VoltPilotCopilot(service=svc, api_key="unused")
+    copilot.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    result = copilot.ask(prompt)
+    trace, = result["tool_trace"]
+    assert trace["ok"] and trace["args"].get("bess_kw") == expected
+    bess, = [snap for snap in svc.store.list_snapshots() if snap.mitigation_applied == "bess_shaving"]
+    if expected is not None:
+        assert bess.mitigation_params["bess_kw"] == expected
+    else:
+        assert bess.mitigation_params["bess_kw"] != 1234
+
+
+def test_copilot_uses_verified_catalog_to_reject_an_unknown_bus(tmp_path: Path) -> None:
+    svc = VoltPilotService(output_dir=tmp_path)
+    copilot = VoltPilotCopilot(service=svc, api_key="unused")
+    case = next(case for case in load_cases() if case["id"] == "L4_01")
+    tool_call = SimpleNamespace(
+        id="catalog",
+        function=SimpleNamespace(name="load_feeder", arguments=json.dumps({"feeder_id": "cn_10kv_demo"})),
+    )
+    response = SimpleNamespace(usage=None, choices=[SimpleNamespace(message=SimpleNamespace(content=None, tool_calls=[tool_call]))])
+    calls = iter([response])
+
+    def create(**_kwargs):
+        return next(calls)
+
+    copilot.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    result = copilot.ask(case["prompt"], evaluation_format="JSON")
+    assert result["status"] == "refused" and result["error_code"] == "INVALID_BUS"
+    assert result["tool_trace"][0]["tool"] == "load_feeder" and result["tool_trace"][0]["ok"]
+    assert not svc.store.list_ids()

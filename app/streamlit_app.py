@@ -21,7 +21,6 @@ from voltpilot.standards import list_standard_profiles
 
 st.set_page_config(
     page_title="VoltPilot | 配电网物理仿真与 AI 承载力治理工作台",
-    page_icon="⚡",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -41,10 +40,10 @@ def cached_feeder_meta(feeder_id: str) -> dict:
 
 def render_grade_banner(grade: str, grade_zh: str, summary: str, run_id: str | None) -> None:
     color_map = {
-        "GREEN": ("#dcfce7", "#166534", "🟢 绿区 GREEN"),
-        "YELLOW": ("#fef3c7", "#92400e", "🟡 黄区 YELLOW"),
-        "RED": ("#fee2e2", "#991b1b", "🔴 红区 RED"),
-        "UNKNOWN": ("#f1f5f9", "#334155", "⚪ 拒签 UNKNOWN"),
+        "GREEN": ("#dcfce7", "#166534", "绿区 GREEN"),
+        "YELLOW": ("#fef3c7", "#92400e", "黄区 YELLOW"),
+        "RED": ("#fee2e2", "#991b1b", "红区 RED"),
+        "UNKNOWN": ("#f1f5f9", "#334155", "拒签 UNKNOWN"),
     }
     bg, fg, title = color_map.get(grade, color_map["UNKNOWN"])
     st.markdown(
@@ -62,7 +61,7 @@ def render_grade_banner(grade: str, grade_zh: str, summary: str, run_id: str | N
 def main() -> None:
     svc = get_service()
 
-    st.title("⚡ VoltPilot — 配电网承载力评估与电压治理 AI 工作台")
+    st.title("VoltPilot — 配电网承载力评估与电压治理 AI 工作台")
     st.caption(
         "Physics-Grounded OpenDSS + MCP + 中国国标（DL/T 2041-2025 / GB/T 12325 / GB/T 15543）& US ANSI C84.1 | "
         "默认免 API Key 即开即用，亦可在「AI Copilot」标签页填入任意 OpenAI 兼容 Key 体验自然语言调工具"
@@ -97,7 +96,7 @@ def main() -> None:
 
         st.divider()
         st.header("2. 分布式能源接入参数")
-        der_type = st.radio("接入类型", ["pv", "ev"], format_func=lambda x: "☀️ 分布式光伏 (PV)" if x == "pv" else "🔌 电动汽车充电桩 (EV)", horizontal=True)
+        der_type = st.radio("接入类型", ["pv", "ev"], format_func=lambda x: "分布式光伏 (PV)" if x == "pv" else "电动汽车充电桩 (EV)", horizontal=True)
 
         rec_buses = feeder_data["recommended_der_buses"]
         all_buses = [b for b in feeder_data["all_bus_names"] if b.lower() not in ("sourcebus", "src_110")]
@@ -105,7 +104,7 @@ def main() -> None:
         bus_name = st.selectbox(
             "接入母线（前几项为推荐末端/关键节点）",
             ordered_buses,
-            format_func=lambda b: f"⭐ {b}（推荐）" if b in rec_buses else b,
+            format_func=lambda b: f"{b}（推荐）" if b in rec_buses else b,
         )
 
         rated_kva = float(spec["substation_rated_kva"])
@@ -119,8 +118,8 @@ def main() -> None:
         )
         load_scale = st.slider("背景负荷倍率（模拟午间轻载/晚峰重载）", 0.4, 1.8, 0.8 if der_type == "pv" else 1.2, 0.1)
 
-        run_eval_btn = st.button("🚀 运行承载力评估（红/黄/绿评级）", type="primary", width="stretch")
-        run_mit_btn = st.button("🛠️ 一键执行 What-If 治理方案比选", width="stretch")
+        run_eval_btn = st.button("运行承载力评估（红/黄/绿评级）", type="primary", width="stretch")
+        run_mit_btn = st.button("一键执行 What-If 治理方案比选", width="stretch")
 
     # Trigger actions
     if run_eval_btn:
@@ -186,10 +185,10 @@ def main() -> None:
 
     tab1, tab2, tab3, tab4 = st.tabs(
         [
-            "📊 承载力评估与诊断",
-            "🛠️ What-If 治理方案比选",
-            "📝 溯源工程报告",
-            "🤖 AI Copilot 对话（可选 API Key）",
+            "承载力评估与诊断",
+            "What-If 治理方案比选",
+            "溯源工程报告",
+            "AI Copilot 对话（可选 API Key）",
         ]
     )
 
@@ -199,10 +198,10 @@ def main() -> None:
         if not hosting_env:
             st.markdown(
                 f"""
-                ### 👋 欢迎使用 VoltPilot（免 Key 模式已就绪）
+                ### 欢迎使用 VoltPilot（免 Key 模式已就绪）
                 当前选中馈线：**{spec['name']}**（标称电压 `{spec['nominal_kv']} kV`，主变参考容量 `{spec['substation_rated_kva']:.0f} kVA`，母线数 `{feeder_data['bus_count']}`）。
 
-                点击左侧 **「🚀 运行承载力评估」** 即可体验完整闭环：
+                点击左侧 **「运行承载力评估」** 即可体验完整闭环：
                 1. OpenDSS 确定性三相潮流求解与 `run_id` 快照留痕；
                 2. 按 **DL/T 2041-2025 / GB/T 12325 / GB/T 15543**（或美国 ANSI C84.1）判定 **绿/黄/红区** 并定位瓶颈；
                 3. 一键对比 **OLTC 调档、光伏逆变器 Volt-Var、配建储能 BESS** 三类治理方案的物理效果与评级跃迁。
@@ -241,14 +240,14 @@ def main() -> None:
 
                 violations = comp.get("violations", [])
                 if violations:
-                    st.subheader(f"⚠️ 越限与预警明细（共 {len(violations)} 项）")
+                    st.subheader(f"越限与预警明细（共 {len(violations)} 项）")
                     st.dataframe(pd.DataFrame(violations), width="stretch", hide_index=True)
 
     # ---------------- TAB 2: What-If Governance Comparison ----------------
     with tab2:
         mit_env = st.session_state.get("last_mitigation_env")
         if not mit_env:
-            st.info("请点击左侧 **「🛠️ 一键执行 What-If 治理方案比选」**，在同一物理基线下并行对比 OLTC 调档、逆变器 Volt-Var 与配建储能 BESS。")
+            st.info("请点击左侧 **「一键执行 What-If 治理方案比选」**，在同一物理基线下并行对比 OLTC 调档、逆变器 Volt-Var 与配建储能 BESS。")
         elif not mit_env["ok"]:
             st.error(f"护栏拦截 [{mit_env.get('error_code')}]: {mit_env.get('error_message')}")
         else:
@@ -286,7 +285,7 @@ def main() -> None:
             if bess_rows:
                 bp = bess_rows[0]["params"]
                 st.caption(
-                    f"💡 **二期路线图接口预留（方向 A 储能经济性插件）**：本轮物理治理建议在母线 `{bp.get('bess_bus')}` "
+                    f"**二期路线图接口预留（方向 A 储能经济性插件）**：本轮物理治理建议在母线 `{bp.get('bess_bus')}` "
                     f"配置 **{bp.get('bess_kw')} kW / {bp.get('recommended_bess_kwh_2h')} kWh (2h)** 储能，"
                     "v1.0 将直接挂载中国分省代理购电电价引擎，一键输出该配储方案的峰谷套利/需量收益与回收期。"
                 )
@@ -315,7 +314,7 @@ def main() -> None:
                 format_func=lambda rid: f"{rid} | {snapshots[rid].label} [{snapshots[rid].compliance.grade if snapshots[rid].compliance else 'UNKNOWN'}]",
             )
             lang = st.radio("报告语言", ["zh", "en"], format_func=lambda x: "中文工程报告" if x == "zh" else "English Report", horizontal=True)
-            if st.button("📄 生成可溯源 Markdown 报告", type="primary"):
+            if st.button("生成可溯源 Markdown 报告", type="primary"):
                 rep_env = svc.generate_audit_report(run_ids=selected_rids, language=lang, save_file=True)
                 if rep_env["ok"]:
                     md_text = rep_env["data"]["markdown"]
@@ -325,7 +324,7 @@ def main() -> None:
 
             if "last_report_md" in st.session_state:
                 st.download_button(
-                    "⬇️ 下载 Markdown 报告",
+                    "下载 Markdown 报告",
                     data=st.session_state["last_report_md"],
                     file_name="voltpilot_audit_report.md",
                     mime="text/markdown",
@@ -335,7 +334,7 @@ def main() -> None:
     # ---------------- TAB 4: Optional OpenAI-Compatible AI Copilot ----------------
     with tab4:
         st.markdown(
-            "### 🤖 自然语言 AI Copilot（可选接入任意 OpenAI 兼容大模型）\n"
+            "### 自然语言 AI Copilot（可选接入任意 OpenAI 兼容大模型）\n"
             "API Key 仅保留在当前浏览器会话内存中，不会写入磁盘；不填 Key 完全不影响前三个标签页的完整功能。"
         )
         col_k1, col_k2, col_k3 = st.columns([2, 1.5, 2])
@@ -365,18 +364,18 @@ def main() -> None:
             st.session_state["chat_history"] = []
 
         clicked_prompt = None
-        if p_cols[0].button("☀️ 红区评估+治理比选", width="stretch"):
+        if p_cols[0].button("红区评估 + 治理比选", width="stretch"):
             clicked_prompt = preset_prompts[0]
-        if p_cols[1].button("📜 2019 vs 2025 标准对比", width="stretch"):
+        if p_cols[1].button("2019 vs 2025 标准对比", width="stretch"):
             clicked_prompt = preset_prompts[1]
-        if p_cols[2].button("🛡️ 触发防幻觉拒签测试", width="stretch"):
+        if p_cols[2].button("触发防幻觉拒签测试", width="stretch"):
             clicked_prompt = preset_prompts[2]
 
         for entry in st.session_state["chat_history"]:
             with st.chat_message(entry["role"]):
                 st.markdown(entry["content"])
                 if entry.get("tool_trace"):
-                    with st.expander(f"🔍 查看物理工具调用证据链（{len(entry['tool_trace'])} 步 · 耗时 {entry.get('elapsed_sec', 0)}s）"):
+                    with st.expander(f"查看物理工具调用证据链（{len(entry['tool_trace'])} 步 · 耗时 {entry.get('elapsed_sec', 0)}s）"):
                         st.dataframe(pd.DataFrame(entry["tool_trace"]), width="stretch", hide_index=True)
                 for p in entry.get("plot_paths", []):
                     if Path(p).exists():
@@ -406,7 +405,7 @@ def main() -> None:
                             )
                             st.markdown(res["answer"])
                             if res["tool_trace"]:
-                                with st.expander(f"🔍 查看物理工具调用证据链（{res['tool_steps']} 步 · {res['total_tokens']} tokens · {res['elapsed_sec']}s）"):
+                                with st.expander(f"查看物理工具调用证据链（{res['tool_steps']} 步 · {res['total_tokens']} tokens · {res['elapsed_sec']}s）"):
                                     st.dataframe(pd.DataFrame(res["tool_trace"]), width="stretch", hide_index=True)
                             for p in res["plot_paths"]:
                                 if Path(p).exists():

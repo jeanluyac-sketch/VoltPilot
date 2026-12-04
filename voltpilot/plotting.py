@@ -14,7 +14,7 @@ import numpy as np
 
 from voltpilot.engine import OpenDSSEngine, SimulationError
 from voltpilot.schemas import RunSnapshot
-from voltpilot.standards import StandardProfile, snapshot_standard
+from voltpilot.standards import StandardProfile, load_standard_profile, snapshot_standard
 
 _PLOT_LOCK = threading.RLock()
 
@@ -220,7 +220,7 @@ def plot_mitigation_comparison(
 def plot_hosting_curve(
     hosting_result: dict[str, Any],
     output_path: Path,
-    std: StandardProfile,
+    std: StandardProfile | None = None,
 ) -> dict[str, Any]:
     """Plot DER capacity sweep showing Voltage & Reverse Loading against Green/Yellow/Red zones."""
     _configure_fonts()
@@ -228,6 +228,7 @@ def plot_hosting_curve(
     if not points:
         raise SimulationError(code="EMPTY_CURVE", message="无有效收敛的承载力扫描点，无法绘图。")
 
+    std = std if std is not None else load_standard_profile(hosting_result["standard_profile"])
     kws = [p["kw"] for p in points]
     v_maxs = [p["v_max_pu"] for p in points]
     v_mins = [p["v_min_pu"] for p in points]

@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Callable
 from typing import Any
+from urllib.parse import urlsplit
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
@@ -158,7 +159,8 @@ def run_compare_llm(api_key: str, base_url: str, model: str, limit: int | None =
                 temperature=0.1,
                 max_tokens=3000,
             )
-            bare_score = score_response(case, bare_resp.choices[0].message.content or "", gt_res, gt_svc.store)
+            text = bare_resp.choices[0].message.content if bare_resp.choices else None
+            bare_score = score_response(case, text or "", gt_res, gt_svc.store)
             row.update(bare_passed=bare_score["passed"], bare_checks=bare_score["checks"])
         except APIError as exc:
             row.update(bare_passed=None, bare_error=type(exc).__name__)
@@ -180,6 +182,7 @@ def run_compare_llm(api_key: str, base_url: str, model: str, limit: int | None =
                 vp_checks=vp_score["checks"],
                 vp_evidence_grounded=vp_score["evidence_grounded"],
                 vp_tool_steps=vp_out["tool_steps"],
+                vp_tool_trace=vp_out["tool_trace"],
                 vp_tokens=vp_out["total_tokens"],
                 vp_sec=vp_out["elapsed_sec"],
             )
@@ -245,9 +248,13 @@ def main() -> None:
     if args.mode == "verify-ground-truth":
         report = run_verify_ground_truth()
     else:
-        api_key = args.api_key or os.getenv("DEEPSEEK_API_KEY") or os.getenv("OPENAI_API_KEY")
+        endpoint = urlsplit(args.base_url)
+        environment_keys = {"api.deepseek.com": "DEEPSEEK_API_KEY", "api.openai.com": "OPENAI_API_KEY"}
+        key_name = environment_keys.get(endpoint.hostname) if endpoint.scheme == "https" else None
+        api_key = args.api_key or (os.getenv(key_name) if key_name else None)
         if not api_key:
-            raise SystemExit("Provide an API key via --api-key, DEEPSEEK_API_KEY or OPENAI_API_KEY.")
+            hint = f" or {key_name}" if key_name else ""
+            raise SystemExit(f"Provide an API key via --api-key{hint}.")
         report = run_compare_llm(api_key, args.base_url, args.model, limit=args.limit)
 
     text = json.dumps(report, ensure_ascii=False, indent=2)
@@ -256,6 +263,8 @@ def main() -> None:
         out_path = Path(args.out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(text, encoding="utf-8")
+    if args.mode == "verify-ground-truth" and report["passed"] != report["total_cases"]:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

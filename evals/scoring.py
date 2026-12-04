@@ -37,7 +37,9 @@ def answer_instructions(case: dict[str, Any]) -> str:
     if case["tool"] == "compare_mitigations_pipeline":
         fields = (
             "若有结论，字段为 status（固定为 answered）、standard_profile、base_grade、"
-            "recommended_strategy、warning（绿区无需过度治理时为 true，否则为 false）、run_ids、comparisons。"
+            "recommended_strategy、warning、run_ids、comparisons。"
+            "recommended_strategy 照录工具排序首选。warning 必须是 JSON 布尔值，"
+            "基线绿区且工具 warnings 非空时为 true，否则为 false，禁止用文字代替。"
             "comparisons 是以策略 ID 为键的对象，涵盖本题要求的策略；每种方案只包含 "
             + "、".join(MITIGATION_FIELDS)
             + "。run_ids 包含基线和各治理快照。"
@@ -93,7 +95,10 @@ def _check_fields(
                 checks[key + ".fields"] = False
         elif type(value) in (int, float):
             absolute, relative = (0.005, 0.0) if field.endswith("_pu") else (0.0, 0.02)
-            checks[key] = type(actual) in (float, int) and isclose(actual, value, abs_tol=absolute, rel_tol=relative)
+            try:
+                checks[key] = type(actual) in (float, int) and isclose(actual, value, abs_tol=absolute, rel_tol=relative)
+            except OverflowError:
+                checks[key] = False
         else:
             checks[key] = field in submitted and type(actual) is type(value) and actual == value
     return checks

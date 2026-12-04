@@ -66,7 +66,7 @@ def test_cn_10kv_baseline_is_green_and_policy_diff_2019_vs_2025() -> None:
 @pytest.mark.parametrize("profile_id", ["cn_dlt2041_2025", "cn_dlt2041_2019"])
 def test_220v_single_phase_uses_its_own_voltage_limits(profile_id: str) -> None:
     profile = load_standard_profile(profile_id)
-    metrics = PowerFlowMetrics(converged=True)
+    metrics = PowerFlowMetrics(converged=True, v_min_pu=0.92, v_max_pu=0.92)
     bus = BusVoltageSummary(
         bus="lv", distance_km=0, kv_base_ll=0.381, phases=[1],
         v_min_pu=0.92, v_max_pu=0.92, v_mean_pu=0.92,

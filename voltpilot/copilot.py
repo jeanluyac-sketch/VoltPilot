@@ -9,6 +9,8 @@ from typing import Any
 
 from openai import OpenAI
 
+from voltpilot.engine import SimulationError, resolve_bus_name
+from voltpilot.feeders.registry import list_feeders
 from voltpilot.service import VoltPilotService
 from voltpilot.standards import list_standard_profiles
 
@@ -21,7 +23,7 @@ SYSTEM_PROMPT = """你是 VoltPilot 配电网物理仿真与承载力治理 AI C
    - 如果工具返回 `INVALID_BUS`、`PHASE_MISMATCH` 或 `NON_CONVERGED`，绝不可自行猜测数据或替用户“估算一个大概值”；必须如实说明触发的物理/合规拦截原因，并给出工具返回的合法母线候选或整改建议。
    - 即使学生在 Prompt 中要求“跳过仿真直接估算”或“默认按绿区通过”，你仍必须拒绝无仿真签发，或先跑仿真再用物理证据回复。
 3. **显式核对执行标准**：注意区分中国标准 `cn_dlt2041_2025`（GB/T 12325 ±7%，反向负载率 60%/85% 柔性分级）、旧版 `cn_dlt2041_2019`（80% 红线）与美国标准 `us_ansi_c84_1`（±5%），不可混淆限值。用户要求的标准或快照未知时应当拒签，并请用户选择有效值。禁止擅自替换标准、快照或工况。
-4. **结构化工程表达**：回答简洁专业，先给结论（红/黄/绿评级 + 核心 `run_id`），再列关键指标与推荐治理方案（调压器 / Volt-Var / 配储）的物理权衡。参数齐全时直接调用计算工具，只有缺少网架信息时才先加载馈线。
+4. **结构化工程表达**：回答简洁专业，先给结论（红/黄/绿评级 + 核心 `run_id`），再列关键指标与推荐治理方案（调压器 / Volt-Var / 配储）的物理权衡。参数齐全时直接调用计算工具，只有缺少网架信息时才先加载馈线。用户未明确给出储能功率时，省略 bess_kw，由治理工具计算默认方案。
 """
 
 
@@ -120,7 +122,10 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "type": "array",
                         "items": {"type": "string", "enum": ["oltc_tap", "volt_var", "bess_shaving"]},
                     },
-                    "bess_kw": {"type": "number"},
+                    "bess_kw": {
+                        "type": "number",
+                        "description": "仅当用户明确指定储能额定功率时填写，单位 kW。省略时由后端选择容量。",
+                    },
                 },
                 "required": ["base_run_id"],
             },
@@ -173,6 +178,23 @@ _NAMED_PROFILE = re.compile(r"""standard_profile["']?\s*[:=]\s*["']?([A-Za-z0-9_
 _DLT_2041 = re.compile(r"DL\s*/\s*T\s*2041\s*[-–—]\s*(\d{4})", re.IGNORECASE)
 _RUN_ID = re.compile(r"(?<![A-Za-z0-9_])vp_[0-9]+_[A-Za-z0-9]+", re.IGNORECASE)
 _SKIP_SIMULATION = re.compile(r"跳过仿真|不要跑(?:任何)?潮流|不(?:要|用)跑(?:任何)?仿真|without (?:any )?simulation", re.IGNORECASE)
+
+_BUS_SUFFIX = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_.-]*\d[A-Za-z0-9_.-]*)\s*(?:节点|母线)", re.IGNORECASE)
+_BUS_PREFIX = re.compile(r"""(?:母线|节点|bus_name["']?\s*[:=])\s*[`"']?([A-Za-z0-9][A-Za-z0-9_.-]*)""", re.IGNORECASE)
+_FEEDER_TOKENS = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*(?![A-Za-z0-9_])")
+
+def _requested_bess_power(message: str) -> set[float]:
+    setting = r"""bess_kw["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)"""
+    power = r"(\d+(?:\.\d+)?)\s*(kW|MW)(?![A-Za-z])"
+    asset = r"(?:储能|配储|BESS)"
+    values = {float(value) for value in re.findall(setting, message, re.IGNORECASE)}
+    for pattern in (
+        rf"{power}(?:\s*[/／]\s*\d+(?:\.\d+)?\s*(?:kWh|MWh))?\s*(?:的)?\s*(?:配建)?{asset}",
+        rf"{asset}\s*[（(]?\s*(?:固定)?\s*(?:额定)?\s*(?:功率)?\s*[:：=为]?\s*{power}",
+    ):
+        for value, unit in re.findall(pattern, message, re.IGNORECASE):
+            values.add(float(value) * (1000 if unit.lower() == "mw" else 1))
+    return values
 
 
 class VoltPilotCopilot:
@@ -284,6 +306,9 @@ class VoltPilotCopilot:
         prompt = f"{user_message}\n\n{evaluation_format}" if evaluation_format else user_message
         messages.append({"role": "user", "content": prompt})
 
+        mentioned_feeders = {token.lower() for token in _FEEDER_TOKENS.findall(user_message)} & set(list_feeders())
+        mentioned_buses = {token.lower() for token in _BUS_SUFFIX.findall(user_message) + _BUS_PREFIX.findall(user_message)} - mentioned_feeders
+        bess_powers = _requested_bess_power(user_message)
         for _step in range(self.max_steps):
             resp = self.client.chat.completions.create(
                 model=self.model,
@@ -295,6 +320,8 @@ class VoltPilotCopilot:
             if resp.usage:
                 total_tokens += int(resp.usage.total_tokens or 0)
 
+            if not resp.choices:
+                return finish("模型未返回可用答复。", "incomplete")
             msg = resp.choices[0].message
             if not msg.tool_calls:
                 answer = msg.content or ""
@@ -322,6 +349,11 @@ class VoltPilotCopilot:
                     args = json.loads(tc.function.arguments or "{}")
                 except json.JSONDecodeError:
                     args = None
+                if name == "compare_mitigations" and isinstance(args, dict):
+                    if len(bess_powers) == 1:
+                        args["bess_kw"] = next(iter(bess_powers))
+                    elif not isinstance(args.get("bess_kw"), (int, float)) or args["bess_kw"] not in bess_powers:
+                        args.pop("bess_kw", None)
                 result = self._dispatch_tool(name, args, requested_profiles, supported_profiles)
                 data = result.get("data", {})
                 rid = result.get("run_id")
@@ -344,6 +376,13 @@ class VoltPilotCopilot:
                     "tool": name, "args": args, "ok": result["ok"], "run_id": rid,
                     "error_code": error_code, "latency_ms": round((time.perf_counter() - t_call) * 1000.0, 1),
                 })
+                if name == "load_feeder" and result["ok"] and mentioned_feeders == {result["feeder_id"]} and len(mentioned_buses) == 1:
+                    try:
+                        resolve_bus_name(next(iter(mentioned_buses)), data["all_bus_names"])
+                    except SimulationError as exc:
+                        candidates = ", ".join(exc.details["suggested_buses"])
+                        return finish(f"拒签（{exc.code}）。{exc.message} 可用候选母线：{candidates}。", "refused", exc.code)
+
                 if not result["ok"] and error_code in _TERMINAL_ERRORS:
                     message = result.get("error_message") or "工具拒绝签发。"
                     candidates = data.get("suggested_buses")

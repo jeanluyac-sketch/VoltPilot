@@ -150,13 +150,15 @@ def generate_audit_report(
     report_path_str: str | None = None
     if save_path is not None:
         save_path.parent.mkdir(parents=True, exist_ok=True)
-        with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=save_path.parent, delete=False) as handle:
-            temp_path = Path(handle.name)
-            handle.write(markdown_text)
+        temp_path = None
         try:
+            with NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=save_path.parent, delete=False) as handle:
+                temp_path = Path(handle.name)
+                handle.write(markdown_text)
             temp_path.replace(save_path)
         finally:
-            temp_path.unlink(missing_ok=True)
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
         report_path_str = str(save_path.resolve())
 
     return {

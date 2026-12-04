@@ -83,6 +83,25 @@ class SimulationError(Exception):
         self.details = details or {}
 
 
+
+def resolve_bus_name(requested_bus: str, all_buses: list[str]) -> str:
+    """Return the feeder's canonical bus name or a structured rejection."""
+    lookup = {bus.lower(): bus for bus in all_buses}
+    key = requested_bus.strip().lower()
+    if key in lookup:
+        return lookup[key]
+
+    suggestions = difflib.get_close_matches(key, lookup.keys(), n=5, cutoff=0.35)
+    raise SimulationError(
+        code="INVALID_BUS",
+        message=f"母线 '{requested_bus}' 不存在于当前网架中。按防幻觉护栏拒绝继续仿真。",
+        details={
+            "requested_bus": requested_bus,
+            "suggested_buses": [lookup[name] for name in suggestions] or all_buses[:8],
+            "total_buses": len(all_buses),
+        },
+    )
+
 class RunStore:
     """Thread-safe in-memory snapshot ledger guaranteeing No-Simulation-No-Issuance."""
 
@@ -212,22 +231,7 @@ class OpenDSSEngine:
     @staticmethod
     def _resolve_bus(ckt: Any, requested_bus: str) -> tuple[str, list[int], float]:
         """Validate bus existence case-insensitively and return (canonical_name, phases, kv_base_ln)."""
-        all_buses = list(ckt.AllBusNames)
-        lookup = {b.lower(): b for b in all_buses}
-        key = requested_bus.strip().lower()
-        if key not in lookup:
-            suggestions = difflib.get_close_matches(key, list(lookup.keys()), n=5, cutoff=0.35)
-            canonical_suggestions = [lookup[s] for s in suggestions]
-            raise SimulationError(
-                code="INVALID_BUS",
-                message=f"母线 '{requested_bus}' 不存在于当前网架中。按防幻觉护栏拒绝继续仿真。",
-                details={
-                    "requested_bus": requested_bus,
-                    "suggested_buses": canonical_suggestions or all_buses[:8],
-                    "total_buses": len(all_buses),
-                },
-            )
-        canonical = lookup[key]
+        canonical = resolve_bus_name(requested_bus, list(ckt.AllBusNames))
         ckt.SetActiveBus(canonical)
         bus = ckt.ActiveBus
         nodes = sorted({int(n) for n in bus.Nodes if int(n) in (1, 2, 3)})
