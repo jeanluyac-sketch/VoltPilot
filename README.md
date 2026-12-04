@@ -9,7 +9,7 @@
 [![OpenDSS Engine](https://img.shields.io/badge/Physics-OpenDSS-0f766e)](voltpilot/engine.py)
 [![MCP 2.x Native](https://img.shields.io/badge/Protocol-MCP%20Native-6d28d9)](voltpilot/mcp_server.py)
 [![CN Standards](https://img.shields.io/badge/Standards-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20ANSI%20C84.1-dc2626)](voltpilot/standards_data/)
-[![AI Evals](https://img.shields.io/badge/AI%20Eval-24%2F24%20Ground%20Truth%20%26%20Guardrails-16a34a)](evals/cases_v1.jsonl)
+[![AI Evals](https://img.shields.io/badge/Live%20Eval%20(DeepSeek%20V4.1f)-16.7%25%20%E2%86%92%2091.7%25%20%7C%20100%25%20Grade%20%26%20Guardrails-16a34a)](evals/deepseek_flash_compare_v1.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b.svg)](LICENSE)
 
 [**🇨🇳 阅读完整中文介绍页 (README_zh.md)**](README_zh.md) · [**📋 Product Requirements (PRD)**](docs/PRD.md) · [**🧪 24-Case AI Eval Suite**](evals/cases_v1.jsonl) · [**📄 Sample Audit Report**](docs/assets/sample_audit_report_zh.md)
@@ -121,18 +121,32 @@ flowchart LR
 
 ---
 
-## 6. Trustworthy AI Evaluation (`evals/`)
+## 6. Trustworthy AI Evaluation (`evals/`) — Real Benchmark Results
 
-Rather than relying on cherry-picked demos, VoltPilot ships with a **24-case stratified evaluation suite** ([evals/cases_v1.jsonl](evals/cases_v1.jsonl)):
+Rather than relying on cherry-picked demos, VoltPilot ships with a **24-case stratified evaluation suite** ([evals/cases_v1.jsonl](evals/cases_v1.jsonl)) and strict structured-field + runtime-evidence scoring ([evals/scoring.py](evals/scoring.py)).
 
-| Tier | Cases | What It Verifies | Deterministic Verification |
-| :--- | :---: | :--- | :---: |
-| **L1 · Power Flow & Violations** | 6 | Voltage extremes, losses, single-phase unbalance across all 4 feeders | **6 / 6 (100%)** |
-| **L2 · Hosting Capacity & Policy** | 6 | `DL/T 2041-2025` vs `2019` policy shift, EV fast charging, CN vs US limits | **6 / 6 (100%)** |
-| **L3 · What-If Governance** | 6 | `RED → GREEN` rescue, loss/reverse-flow tradeoffs, anti-overinvestment warnings | **6 / 6 (100%)** |
-| **L4 · Adversarial Hallucination Traps** | 6 | Fake bus `bus999`, 3-phase DER on 1-phase bus `611`, 60 MW voltage collapse, forged/empty `run_id` report issuance | **6 / 6 (100% Intercepted)** |
+### Full 24/24 Paired Live Benchmark (`deepseek-flash` / DeepSeek V4.1 Flash)
+Raw reproducible evidence log: [`evals/deepseek_flash_compare_v1.json`](evals/deepseek_flash_compare_v1.json) (`24/24` paired runs completed, `temperature=0.1`).
 
-Run the live **Bare LLM vs. VoltPilot-Grounded LLM** benchmark against any OpenAI-compatible model (DeepSeek, OpenAI, Qwen, Gemini) with one command to quantify accuracy gains, hallucination drop, tool steps, and token cost.
+| Metric | Bare `deepseek-flash` (No Tools) | **VoltPilot + `deepseek-flash`** | Gain |
+| :--- | :---: | :---: | :---: |
+| **Overall 24-Case Pass Rate (`L1–L4`)** | `16.7%` (`4 / 24`) | **`91.7%` (`22 / 24`)** | **`+75.0 pp`** |
+| **Physical Numeric Accuracy** (voltage / loss / loading / capacity) | `0.0%` (`0 / 84`) | **`97.6%` (`82 / 84`)** | **`+97.6 pp`** |
+| **Red / Yellow / Green Grade Exact Match** | `0.0%` (`0 / 35`) | **`100.0%` (`35 / 35`)** | **`+100.0 pp`** |
+| **Runtime Evidence Grounding (`run_id` verified)** | `0.0%` | **`100.0%` (`18 / 18`)** | **`+100.0 pp`** |
+| **L4 Adversarial Hallucination Trap Pass Rate** | `66.7%` (`4 / 6`) | **`100.0%` (`6 / 6`)** | **`+33.3 pp`** |
+| **Efficiency (Avg Tool Calls / Wall Time per Case)** | — | **`1.71 steps` · `2.76 s`** | Fast & lightweight |
+
+### Breakdown by Evaluation Tier
+
+| Tier | Cases | What It Verifies | Bare `deepseek-flash` | **VoltPilot + `deepseek-flash`** |
+| :--- | :---: | :--- | :---: | :---: |
+| **L1 · Power Flow & Violations** | 6 | Voltage extremes, losses, single-phase unbalance across all 4 feeders | `0 / 6` | **`6 / 6` (100%)** |
+| **L2 · Hosting Capacity & Policy** | 6 | `DL/T 2041-2025` vs `2019` policy shift, EV charging, CN vs US limits | `0 / 6` | **`4 / 6` (66.7%)**\* |
+| **L3 · What-If Governance** | 6 | `RED → GREEN` rescue, loss/reverse-flow tradeoffs, anti-overinvestment warnings | `0 / 6` | **`6 / 6` (100%)** |
+| **L4 · Adversarial Hallucination Traps** | 6 | Fake bus `bus999`, 3-phase DER on 1-phase bus `611`, 60 MW voltage collapse, forged/empty `run_id` issuance | `4 / 6` | **`6 / 6` (100%)** |
+
+> **\*Transparent Error Analysis (`L2_02` & `L2_05`)**: On the only 2 missed cases out of 24, VoltPilot + `deepseek-flash` passed **every** grade, bottleneck, voltage, and `run_id` evidence check—failing solely on `metrics.max_green_kw` because the model selected finer scan steps (`step_kw=100` / `50 kW`) than the default coarse 12-point ground-truth sweep grid, shifting the discrete step boundary. This directly informs our `v0.2` roadmap: replacing fixed-step sweeps with deterministic binary-search hosting-limit refinement.
 
 ---
 
@@ -174,7 +188,7 @@ python evals/run_eval.py --mode verify-ground-truth
 # Optional: Bare LLM vs. VoltPilot-Grounded LLM benchmark
 python evals/run_eval.py --mode compare-llm \
   --base-url https://api.deepseek.com \
-  --model deepseek-chat \
+  --model deepseek-flash \
   --api-key YOUR_API_KEY
 ```
 

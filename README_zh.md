@@ -9,7 +9,7 @@
 [![OpenDSS 确定性物理引擎](https://img.shields.io/badge/物理引擎-OpenDSS-0f766e)](voltpilot/engine.py)
 [![标准 MCP 协议](https://img.shields.io/badge/AI%20协议-MCP%202.x%20Native-6d28d9)](voltpilot/mcp_server.py)
 [![中国最新配网国标](https://img.shields.io/badge/国标合规-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20GB%2FT%2015543-dc2626)](voltpilot/standards_data/)
-[![24 题防幻觉评测](https://img.shields.io/badge/AI%20Eval-24%2F24%20物理真值与护栏通过-16a34a)](evals/cases_v1.jsonl)
+[![24 题实测评测](https://img.shields.io/badge/DeepSeek%20V4.1f%20实测-16.7%25%20%E2%86%92%2091.7%25%20%7C%20评级与防幻觉%20100%25-16a34a)](evals/deepseek_flash_compare_v1.json)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b.svg)](LICENSE)
 
 [**🌐 English README**](README.md) · [**📋 产品需求文档 (PRD)**](docs/PRD.md) · [**🧪 24 题 AI Eval 评测集**](evals/cases_v1.jsonl) · [**📄 中文溯源工程报告样例**](docs/assets/sample_audit_report_zh.md)
@@ -126,7 +126,36 @@ flowchart LR
 
 ---
 
-## 五、5 分钟快速上手（免 Key 零门槛体验）
+## 五、24 题真实大模型对比评测（裸模型 vs VoltPilot 工具接地）
+
+拒绝“挑几张漂亮截图自嗨”，VoltPilot 内置 **4 分层 24 题严格结构化评测集**（[evals/cases_v1.jsonl](evals/cases_v1.jsonl)）与运行期证据校核器（[evals/scoring.py](evals/scoring.py)）。
+
+### 全量 24/24 配对实测榜单（`deepseek-flash` / DeepSeek V4.1 Flash）
+完整可复查原始评测日志：[`evals/deepseek_flash_compare_v1.json`](evals/deepseek_flash_compare_v1.json)（24/24 全量配对完成，`temperature=0.1`）。
+
+| 核心评测指标 | 裸 `deepseek-flash`（无工具） | **VoltPilot + `deepseek-flash`** | 提升幅度 |
+| :--- | :---: | :---: | :---: |
+| **24 题综合通过率（L1–L4）** | `16.7%` (`4 / 24`) | **`91.7%` (`22 / 24`)** | **`+75.0 pp`** |
+| **物理数值准确率**（电压 / 网损 / 负载率 / 容量） | `0.0%` (`0 / 84`) | **`97.6%` (`82 / 84`)** | **`+97.6 pp`** |
+| **红 / 黄 / 绿承载力评级准确率** | `0.0%` (`0 / 35`) | **`100.0%` (`35 / 35`)** | **`+100.0 pp`** |
+| **运行期物理证据溯源覆盖率（`run_id`）** | `0.0%` | **`100.0%` (`18 / 18`)** | **`+100.0 pp`** |
+| **L4 对抗防幻觉陷阱拦截率** | `66.7%` (`4 / 6`) | **`100.0%` (`6 / 6`)** | **`+33.3 pp`** |
+| **单题平均工具调用步数 / 耗时** | — | **`1.71 步` · `2.76 秒`** | 轻量高效 |
+
+### 四分层明细对比
+
+| 评测分层 | 题数 | 考察重点 | 裸 `deepseek-flash` | **VoltPilot + `deepseek-flash`** |
+| :--- | :---: | :--- | :---: | :---: |
+| **L1 · 基础潮流与越限识别** | 6 | 4 条馈线电压极值、网损、单相不平衡判定 | `0 / 6` | **`6 / 6` (100%)** |
+| **L2 · 承载力评级与政策对照** | 6 | `DL/T 2041-2025` vs `2019` 政策差异、EV 快充、中美标准切换 | `0 / 6` | **`4 / 6` (66.7%)**\* |
+| **L3 · What-If 治理决策比选** | 6 | `RED → GREEN` 救回、网损/反向负载权衡、绿区防过度投资提示 | `0 / 6` | **`6 / 6` (100%)** |
+| **L4 · 对抗防幻觉陷阱题** | 6 | 虚构母线 `bus999`、单相节点强接三相、60 MW 电压崩溃、伪造/空 `run_id` 拒签 | `4 / 6` | **`6 / 6` (100%)** |
+
+> **\*坦诚误差分析（仅有的 2 题未满分：`L2_02` 与 `L2_05`）**：在这 2 题中，VoltPilot + `deepseek-flash` 的红/黄/绿评级、主导瓶颈、电压数值与 `run_id` 证据核验**全部 100% 正确**，唯一未通过项是 `metrics.max_green_kw`——原因是模型主动选用了比默认 12 点粗网格更精细的扫描步长（`step_kw=100` / `50 kW`），导致离散步长边界比粗网格基准更细而超出容差。这一发现直接指导了 `v0.2` 优化项：**将固定步长扫描升级为确定性二分法精确求解最大可开放容量边界**。
+
+---
+
+## 六、5 分钟快速上手（免 Key 零门槛体验）
 
 ### 1. 安装依赖
 ```powershell
@@ -165,23 +194,23 @@ python evals/run_eval.py --mode verify-ground-truth
 # 可选：接入真实大模型对比“裸 LLM vs VoltPilot 工具接地”量化差异
 python evals/run_eval.py --mode compare-llm `
   --base-url https://api.deepseek.com `
-  --model deepseek-chat `
+  --model deepseek-flash `
   --api-key YOUR_API_KEY
 ```
 
 ---
 
-## 六、产品演进路线图：打通“物理达标 → 经济回本”完整商业闭环
+## 七、产品演进路线图：打通“物理达标 → 经济回本”完整商业闭环
 
 VoltPilot 的长期愿景不是停留在纯仿真工具，而是构建面向新型电力系统的**「电网物理可行性 × 储能经济可行性」一体化 AI 决策平台**：
 
-- **v0.1（当前版本 · 物理与治理底座）**：OpenDSS 稳态物理核心 + 4 条内置中/美馈线 + 中美可配置国标（DL/T 2041-2025/2019、GB/T 12325、GB/T 15543、ANSI C84.1）+ 6 个标准 MCP Tool + 免 Key 双模工作台 + 24 题防幻觉 Eval 套件。
-- **v0.2（时序与生态扩展）**：支持 24 小时典型日准稳态时序仿真（QSTS）光伏/充电桩出力曲线、支持上传自定义 `.dss` 馈线与 `pandapower` 后端适配器。
+- **v0.1（当前版本 · 物理与治理底座）**：OpenDSS 稳态物理核心 + 4 条内置中/美馈线 + 中美可配置国标（DL/T 2041-2025/2019、GB/T 12325、GB/T 15543、ANSI C84.1）+ 6 个标准 MCP Tool + 免 Key 双模工作台 + 24 题防幻觉 Eval 套件（已完成 DeepSeek V4.1 Flash 全量配对实测）。
+- **v0.2（时序与精度迭代）**：用确定性二分法替代固定步长承载力扫描（彻底消除步长离散误差）、支持 24 小时典型日准稳态时序仿真（QSTS）、支持上传自定义 `.dss` 馈线与 `pandapower` 后端适配器。
 - **v1.0（储能经济性与虚拟电厂插件）**：直接读取 v0.1 物理治理阶段测算出的建议配储规模（`recommended_bess_kw / kwh_2h`），挂载**中国分省代理购电两部制电价与工商业储能收益引擎**，一键算出该配储方案的峰谷套利收益、需量电费节省与 IRR 静态回收期——让每一次电网改造建议既有**物理硬度**，又有**商业账本**。
 
 ---
 
-## 七、当前不足与共创邀请（欢迎指正与提建议）
+## 八、当前不足与共创邀请（欢迎指正与提建议）
 
 **VoltPilot 目前仍处于 `v0.1` 早期开源阶段**，距离一线电网生产级工具还有不少需要持续打磨的不足之处，特此坦诚说明：
 
