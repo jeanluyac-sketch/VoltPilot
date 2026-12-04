@@ -1,0 +1,28 @@
+id: cn_dlt2041_2025
+name: "中国配电网标准 (DL/T 2041-2025 + GB/T 12325 + GB/T 15543)"
+name_en: "China Distribution Grid Standard (DL/T 2041-2025 + GB/T 12325 + GB/T 15543)"
+region: CN
+effective_date: "2026-06-18"
+references:
+  - "GB/T 12325-2008 电能质量 供电电压偏差 (20kV及以下三相 ±7%, 220V单相 +7%/-10%)"
+  - "GB/T 15543-2008 电能质量 三相电压不平衡 (正常 2%, 短时 4%)"
+  - "DL/T 2041-2025 分布式电源接入电力系统承载力评估导则 (柔性红黄绿三级分区)"
+voltage:
+  v_min_pu: 0.93
+  v_max_pu: 1.07
+  v_warn_min_pu: 0.945
+  v_warn_max_pu: 1.055
+  lv_1ph_min_pu: 0.90
+  lv_1ph_max_pu: 1.07
+unbalance:
+  normal_max_pct: 2.0
+  short_term_max_pct: 4.0
+thermal:
+  yellow_loading_pct: 80.0
+  red_loading_pct: 100.0
+reverse_loading:
+  green_max_pct: 60.0
+  yellow_max_pct: 85.0
+  red_min_pct: 85.0
+  flexible_unlock_note: "黄/红区可通过配建储能、逆变器无功/有功柔控与调压器优化释放承载力"
+disclaimer: "各地省网公司对 DL/T 2041-2025 具体执行细则可能微调，可通过自定义 YAML 配置文件覆盖本默认阈值。"

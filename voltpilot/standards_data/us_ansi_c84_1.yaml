@@ -1,0 +1,27 @@
+id: us_ansi_c84_1
+name: "美国配电网标准 (ANSI C84.1 Range A ±5%)"
+name_en: "US Distribution Standard (ANSI C84.1 Range A + Thermal/Reverse Screening)"
+region: US
+effective_date: "2020-01-01"
+references:
+  - "ANSI C84.1 Range A Service Voltage Limits (0.95 - 1.05 p.u.)"
+  - "IEEE 1547-2018 DER Interconnection Voltage & Reactive Power Screening"
+voltage:
+  v_min_pu: 0.95
+  v_max_pu: 1.05
+  v_warn_min_pu: 0.96
+  v_warn_max_pu: 1.04
+  lv_1ph_min_pu: 0.95
+  lv_1ph_max_pu: 1.05
+unbalance:
+  normal_max_pct: 3.0
+  short_term_max_pct: 5.0
+thermal:
+  yellow_loading_pct: 80.0
+  red_loading_pct: 100.0
+reverse_loading:
+  green_max_pct: 60.0
+  yellow_max_pct: 90.0
+  red_min_pct: 90.0
+  flexible_unlock_note: "IEEE 1547 Category B Volt-Var / Volt-Watt control and BESS can mitigate overvoltage"
+disclaimer: "Default ANSI C84.1 Range A screening profile; utility interconnection tariffs may impose stricter hosting limits."

@@ -1,0 +1,5 @@
+! Wrapper for Official EPRI IEEE 34-Node Test Feeder
+Redirect ieee34Mod1.dss
+New EnergyMeter.FeederHead element=Line.L1 terminal=1
+Set MaxControlIter=50
+Solve

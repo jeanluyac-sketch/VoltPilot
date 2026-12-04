@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Runtime outputs & artifacts
+outputs/
+*.log
+.pytest_cache/
+.ruff_cache/
+
+# Secrets & local env (NEVER commit API keys!)
+.env
+.env.*
+*.key
+*apikey*
+*api_key*
+*secret*
+
+# Local AI assistant / IDE state
+.workbuddy/
+.claude/
+.codex/
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,28 @@
+id: cn_dlt2041_2019
+name: "中国配电网旧版标准 (DL/T 2041-2019 80%红线 + GB/T 12325 + GB/T 15543)"
+name_en: "China Distribution Grid Standard (Legacy DL/T 2041-2019 80% Hard Cap + GB/T 12325)"
+region: CN
+effective_date: "2019-10-01"
+references:
+  - "GB/T 12325-2008 电能质量 供电电压偏差 (20kV及以下三相 ±7%)"
+  - "GB/T 15543-2008 电能质量 三相电压不平衡 (正常 2%, 短时 4%)"
+  - "DL/T 2041-2019 分布式电源接入电网承载力评估导则 (反向负载率 ≥80% 划定红区)"
+voltage:
+  v_min_pu: 0.93
+  v_max_pu: 1.07
+  v_warn_min_pu: 0.945
+  v_warn_max_pu: 1.055
+  lv_1ph_min_pu: 0.90
+  lv_1ph_max_pu: 1.07
+unbalance:
+  normal_max_pct: 2.0
+  short_term_max_pct: 4.0
+thermal:
+  yellow_loading_pct: 80.0
+  red_loading_pct: 100.0
+reverse_loading:
+  green_max_pct: 50.0
+  yellow_max_pct: 80.0
+  red_min_pct: 80.0
+  flexible_unlock_note: "旧版导则以反向负载率 80% 作为原则性红区硬线，用于与 2025 新版政策对照评估"
+disclaimer: "用于与 DL/T 2041-2025 新版承载力评估导则进行政策演化对比。"

@@ -1,0 +1,74 @@
+! ============================================================================
+! VoltPilot Built-in Benchmark: China Typical 10 kV Rural/Suburban Radial Feeder
+! 50 Hz | 110 kV / 10.5 kV (5 MVA Bay / 4 MVA Feeder Rating) | 12 MV Buses
+! Line parameters follow typical Chinese overhead LGJ-120 / LGJ-70 & YJV22-3x150
+! ============================================================================
+
+Clear
+Set DefaultBaseFrequency=50
+
+New Circuit.cn_10kv_demo
+~ basekv=110 pu=1.00 phases=3 bus1=src_110 mvasc3=2000 mvasc1=1800
+
+! 110/10.5 kV Substation OLTC Transformer (5 MVA nominal, +/-8 x 1.25% taps)
+New Transformer.SubXF phases=3 windings=2 xhl=7.5 %loadloss=0.6 %noloadloss=0.12
+~ wdg=1 bus=src_110 conn=delta kv=110 kva=5000 tap=1.0
+~ wdg=2 bus=b0_sub  conn=wye   kv=10.0 kva=5000 tap=1.025 mintap=0.90 maxtap=1.10 numtaps=16
+
+! OLTC Automatic Voltage Regulator at Substation Secondary (10kV / sqrt(3) / 120 = 48.1125)
+New RegControl.SubOLTC transformer=SubXF winding=2 vreg=122.4 band=2.0 ptratio=48.1125 delay=30
+
+! Typical Chinese 10 kV Line Codes (50 Hz, ohm/km)
+! YJV22-3x150 Substation outgoing underground cable
+New LineCode.YJV150 nphases=3 units=km
+~ r1=0.124 x1=0.088 r0=0.496 x0=0.352 c1=280 c0=190 normamps=340 emergamps=400
+
+! LGJ-120/20 Overhead Main Trunk (rural/suburban 10 kV)
+New LineCode.LGJ120 nphases=3 units=km
+~ r1=0.270 x1=0.345 r0=0.420 x0=1.150 c1=10.5 c0=5.2 normamps=315 emergamps=380
+
+! LGJ-70/10 Overhead Branch / Long Rural Tail
+New LineCode.LGJ70 nphases=3 units=km
+~ r1=0.450 x1=0.375 r0=0.600 x0=1.220 c1=9.8 c0=4.8 normamps=220 emergamps=265
+
+! Main Trunk: b0_sub -> b1 -> b2 -> b3 -> b4 -> b5 -> b6 -> b7 -> b8 (total 9.5 km)
+New Line.L01 phases=3 bus1=b0_sub bus2=b1 linecode=YJV150 length=0.8 units=km
+New Line.L12 phases=3 bus1=b1     bus2=b2 linecode=LGJ120 length=1.2 units=km
+New Line.L23 phases=3 bus1=b2     bus2=b3 linecode=LGJ120 length=1.3 units=km
+New Line.L34 phases=3 bus1=b3     bus2=b4 linecode=LGJ120 length=1.2 units=km
+New Line.L45 phases=3 bus1=b4     bus2=b5 linecode=LGJ70  length=1.2 units=km
+New Line.L56 phases=3 bus1=b5     bus2=b6 linecode=LGJ70  length=1.3 units=km
+New Line.L67 phases=3 bus1=b6     bus2=b7 linecode=LGJ70  length=1.2 units=km
+New Line.L78 phases=3 bus1=b7     bus2=b8 linecode=LGJ70  length=1.3 units=km
+
+! Industrial/Commercial Branch A from b3 -> b9 -> b10 (2.6 km)
+New Line.L39  phases=3 bus1=b3 bus2=b9  linecode=LGJ120 length=1.4 units=km
+New Line.L910 phases=3 bus1=b9 bus2=b10 linecode=LGJ70  length=1.2 units=km
+
+! Village Residential Branch B from b5 -> b11 -> b12 (2.8 km)
+New Line.L511  phases=3 bus1=b5  bus2=b11 linecode=LGJ70 length=1.3 units=km
+New Line.L1112 phases=3 bus1=b11 bus2=b12 linecode=LGJ70 length=1.5 units=km
+
+! Baseline Loads (~2,050 kW total, mild natural phase unbalance typical of 10kV distribution)
+New Load.Load_b1  bus1=b1  phases=3 conn=wye model=1 kv=10.0 kw=220 pf=0.95
+New Load.Load_b2  bus1=b2  phases=3 conn=wye model=1 kv=10.0 kw=240 pf=0.95
+New Load.Load_b3  bus1=b3  phases=3 conn=wye model=1 kv=10.0 kw=260 pf=0.94
+New Load.Load_b4  bus1=b4  phases=3 conn=wye model=1 kv=10.0 kw=190 pf=0.95
+New Load.Load_b5  bus1=b5  phases=3 conn=wye model=1 kv=10.0 kw=180 pf=0.94
+New Load.Load_b6  bus1=b6  phases=3 conn=wye model=1 kv=10.0 kw=160 pf=0.93
+New Load.Load_b7  bus1=b7  phases=3 conn=wye model=1 kv=10.0 kw=140 pf=0.93
+New Load.Load_b8  bus1=b8  phases=3 conn=wye model=1 kv=10.0 kw=120 pf=0.92
+New Load.Load_b9  bus1=b9  phases=3 conn=wye model=1 kv=10.0 kw=220 pf=0.95
+New Load.Load_b10 bus1=b10 phases=3 conn=wye model=1 kv=10.0 kw=150 pf=0.94
+New Load.Load_b11 bus1=b11 phases=3 conn=wye model=1 kv=10.0 kw=95  pf=0.93
+! Slight unbalanced village tail load at b12
+New Load.Load_b12a bus1=b12.1 phases=1 conn=wye model=1 kv=5.7735 kw=32 pf=0.92
+New Load.Load_b12b bus1=b12.2 phases=1 conn=wye model=1 kv=5.7735 kw=24 pf=0.92
+New Load.Load_b12c bus1=b12.3 phases=1 conn=wye model=1 kv=5.7735 kw=20 pf=0.92
+
+! EnergyMeter at feeder head for electrical distance computation
+New EnergyMeter.FeederHead element=Line.L01 terminal=1
+
+Set VoltageBases=[110.0, 10.0]
+CalcVoltageBases
+Solve

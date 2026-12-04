@@ -1,0 +1,50 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "voltpilot"
+version = "0.1.0"
+description = "Physics-Grounded AI Copilot & MCP Workbench for Distribution Grid DER Hosting Capacity & Voltage Governance"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [
+  { name = "Zhang Yicheng" }
+]
+keywords = [
+  "power-systems",
+  "opendss",
+  "mcp",
+  "ai-agent",
+  "hosting-capacity",
+  "distribution-grid",
+  "dlt-2041",
+]
+dependencies = [
+  "dss-python>=0.15.0",
+  "mcp>=1.2.0",
+  "pydantic>=2.7.0",
+  "pyyaml>=6.0.1",
+  "numpy>=1.26.0",
+  "pandas>=2.2.0",
+  "matplotlib>=3.8.0",
+  "streamlit>=1.38.0",
+  "openai>=1.50.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0.0",
+]
+
+[project.scripts]
+voltpilot-mcp = "voltpilot.mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["voltpilot"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-p no:faulthandler"

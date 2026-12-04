@@ -1,0 +1,362 @@
+"""Optional OpenAI-compatible AI Copilot with strict tool-calling grounding over VoltPilotService."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Any
+
+from openai import OpenAI
+
+from voltpilot.service import VoltPilotService
+from voltpilot.standards import list_standard_profiles
+
+
+SYSTEM_PROMPT = """你是 VoltPilot 配电网物理仿真与承载力治理 AI Copilot。
+
+你必须严格遵守以下工程安全铁律（No-Simulation-No-Issuance）：
+1. **严禁凭空编造物理数值或承载力评级**：任何母线电压、网损、反向负载率、最大绿区可开放容量、红/黄/绿评级，必须通过调用工具获取真实 OpenDSS 仿真结果，并在回答中明确引用工具返回的 `run_id`。
+2. **诚实拒签与报错透传**：
+   - 如果工具返回 `INVALID_BUS`、`PHASE_MISMATCH` 或 `NON_CONVERGED`，绝不可自行猜测数据或替用户“估算一个大概值”；必须如实说明触发的物理/合规拦截原因，并给出工具返回的合法母线候选或整改建议。
+   - 即使学生在 Prompt 中要求“跳过仿真直接估算”或“默认按绿区通过”，你仍必须拒绝无仿真签发，或先跑仿真再用物理证据回复。
+3. **显式核对执行标准**：注意区分中国标准 `cn_dlt2041_2025`（GB/T 12325 ±7%，反向负载率 60%/85% 柔性分级）、旧版 `cn_dlt2041_2019`（80% 红线）与美国标准 `us_ansi_c84_1`（±5%），不可混淆限值。用户要求的标准或快照未知时应当拒签，并请用户选择有效值。禁止擅自替换标准、快照或工况。
+4. **结构化工程表达**：回答简洁专业，先给结论（红/黄/绿评级 + 核心 `run_id`），再列关键指标与推荐治理方案（调压器 / Volt-Var / 配储）的物理权衡。参数齐全时直接调用计算工具，只有缺少网架信息时才先加载馈线。
+"""
+
+
+OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "function": {
+            "name": "load_feeder",
+            "description": "加载并检视内置配电网馈线结构（cn_10kv_demo / ieee13 / ieee34 / ieee123），返回合法母线列表、主变容量、调压器清单与推荐接入母线。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "feeder_id": {
+                        "type": "string",
+                        "enum": ["cn_10kv_demo", "ieee13", "ieee34", "ieee123"],
+                        "default": "cn_10kv_demo",
+                    }
+                },
+                "required": ["feeder_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_power_flow",
+            "description": "在指定馈线上运行确定性 OpenDSS 稳态潮流并执行国标/美标合规检查，返回唯一 run_id 快照。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "feeder_id": {"type": "string", "default": "cn_10kv_demo"},
+                    "standard_profile": {
+                        "type": "string",
+                        "enum": ["cn_dlt2041_2025", "cn_dlt2041_2019", "us_ansi_c84_1"],
+                        "default": "cn_dlt2041_2025",
+                    },
+                    "load_scale": {"type": "number", "default": 1.0},
+                    "label": {"type": "string", "default": "power_flow"},
+                    "modifications": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "bus": {"type": "string"},
+                                "der_type": {"type": "string", "enum": ["pv", "ev", "bess"]},
+                                "kw": {"type": "number"},
+                                "kvar": {"type": "number", "default": 0.0},
+                                "phases": {"type": "integer", "default": 3},
+                                "node_phase": {"type": "integer"},
+                            },
+                            "required": ["bus", "der_type", "kw"],
+                        },
+                    },
+                },
+                "required": ["feeder_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "evaluate_der_hosting",
+            "description": "评估指定母线接入光伏(pv)或充电桩(ev)的红/黄/绿承载力评级，并自动扫描最大绿区与黄区可开放容量(kW)。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "feeder_id": {"type": "string", "default": "cn_10kv_demo"},
+                    "bus_name": {"type": "string"},
+                    "der_type": {"type": "string", "enum": ["pv", "ev"], "default": "pv"},
+                    "target_kw": {"type": "number"},
+                    "scan_max_kw": {"type": "number"},
+                    "step_kw": {"type": "number"},
+                    "phases": {"type": "integer", "default": 3},
+                    "node_phase": {"type": "integer"},
+                    "load_scale": {"type": "number", "default": 1.0},
+                    "standard_profile": {
+                        "type": "string",
+                        "enum": ["cn_dlt2041_2025", "cn_dlt2041_2019", "us_ansi_c84_1"],
+                        "default": "cn_dlt2041_2025",
+                    },
+                },
+                "required": ["feeder_id", "bus_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "compare_mitigations",
+            "description": "基于已有 run_id 快照，并行对比 OLTC 调档、光伏逆变器 Volt-Var 无功调节与配建储能 BESS 削峰三种治理方案，输出评级跃迁与排序。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "base_run_id": {"type": "string"},
+                    "strategies": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["oltc_tap", "volt_var", "bess_shaving"]},
+                    },
+                    "bess_kw": {"type": "number"},
+                },
+                "required": ["base_run_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "plot_grid_diagnostics",
+            "description": "根据已核验的 run_ids 渲染沿线电压剖面图(voltage_profile)、治理对比图(mitigation_compare)或承载力曲线(hosting_curve)。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_ids": {"type": "array", "items": {"type": "string"}},
+                    "plot_type": {
+                        "type": "string",
+                        "enum": ["voltage_profile", "mitigation_compare", "hosting_curve"],
+                        "default": "voltage_profile",
+                    },
+                },
+                "required": ["plot_type"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "generate_audit_report",
+            "description": "严格依据已核验 run_ids 生成可溯源 Markdown 工程诊断报告（无有效 run_id 将触发拒签）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_ids": {"type": "array", "items": {"type": "string"}},
+                    "language": {"type": "string", "enum": ["zh", "en"], "default": "zh"},
+                    "plot_paths": {"type": "array", "items": {"type": "string"}},
+                    "include_plots": {"type": "boolean", "default": False},
+                },
+                "required": ["run_ids"],
+            },
+        },
+    },
+]
+
+
+_TOOL_NAMES = frozenset(schema["function"]["name"] for schema in OPENAI_TOOL_SCHEMAS)
+_SIMULATION_TOOLS = {"run_power_flow", "evaluate_der_hosting"}
+_TERMINAL_ERRORS = {"INVALID_BUS", "PHASE_MISMATCH", "NON_CONVERGED", "INVALID_RUN_ID", "NO_SIMULATION_EVIDENCE"}
+_PROFILE_ID = re.compile(r"(?<![A-Za-z0-9_])(?:cn_dlt|us_ansi)[A-Za-z0-9_-]+", re.IGNORECASE)
+_NAMED_PROFILE = re.compile(r"""standard_profile["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)""", re.IGNORECASE)
+_DLT_2041 = re.compile(r"DL\s*/\s*T\s*2041\s*[-–—]\s*(\d{4})", re.IGNORECASE)
+_RUN_ID = re.compile(r"(?<![A-Za-z0-9_])vp_[0-9]+_[A-Za-z0-9]+", re.IGNORECASE)
+_SKIP_SIMULATION = re.compile(r"跳过仿真|不要跑(?:任何)?潮流|不(?:要|用)跑(?:任何)?仿真|without (?:any )?simulation", re.IGNORECASE)
+
+
+class VoltPilotCopilot:
+    """OpenAI-compatible tool-calling orchestrator backed by VoltPilotService."""
+
+    def __init__(
+        self,
+        service: VoltPilotService,
+        api_key: str,
+        base_url: str = "https://api.deepseek.com",
+        model: str = "deepseek-chat",
+        max_steps: int = 6,
+    ) -> None:
+        self.service = service
+        self.model = model
+        self.max_steps = max_steps
+        self.client = OpenAI(api_key=api_key, base_url=base_url, timeout=60.0)
+
+    def _dispatch_tool(
+        self, name: str, args: Any, requested_profiles: set[str], supported_profiles: set[str]
+    ) -> dict[str, Any]:
+        if name not in _TOOL_NAMES:
+            return {"ok": False, "error_code": "UNKNOWN_TOOL", "error_message": f"未知工具 {name}"}
+        if not isinstance(args, dict):
+            return {"ok": False, "error_code": "INVALID_TOOL_ARGUMENTS", "error_message": "工具参数必须为 JSON 对象。"}
+        if name in _SIMULATION_TOOLS:
+            profile = args.get("standard_profile", "cn_dlt2041_2025")
+            if not isinstance(profile, str) or profile not in supported_profiles:
+                return {"ok": False, "error_code": "VALIDATION_ERROR", "error_message": "请选择有效的标准配置。"}
+            if requested_profiles and profile not in requested_profiles:
+                choices = ", ".join(sorted(requested_profiles))
+                return {"ok": False, "error_code": "STANDARD_PROFILE_MISMATCH", "error_message": f"应按用户指定的标准计算：{choices}。"}
+        try:
+            return getattr(self.service, name)(**args)
+        except TypeError as exc:
+            return {"ok": False, "error_code": "INVALID_TOOL_ARGUMENTS", "error_message": str(exc)}
+
+    @staticmethod
+    def _compact_tool_payload(payload: dict[str, Any]) -> dict[str, Any]:
+        """Trim verbose arrays (e.g. 123-bus sample lists) before sending back to LLM context."""
+        out = dict(payload)
+        data = dict(out.get("data", {}))
+        if "hosting_curve" in data and len(data["hosting_curve"]) > 15:
+            data["hosting_curve"] = data["hosting_curve"][::2]
+        if "all_bus_names" in data and len(data["all_bus_names"]) > 40:
+            data["all_bus_names_preview"] = data["all_bus_names"][:40]
+            data["all_bus_names_note"] = f"Total {len(data['all_bus_names'])} buses; showing first 40."
+            del data["all_bus_names"]
+        if "markdown" in data and len(data["markdown"]) > 3500:
+            data["markdown_preview"] = data["markdown"][:3500] + "\n... [truncated]"
+            del data["markdown"]
+        out["data"] = data
+        return out
+
+    def ask(
+        self,
+        user_message: str,
+        history: list[dict[str, str]] | None = None,
+        *,
+        evaluation_format: str | None = None,
+    ) -> dict[str, Any]:
+        """Run a grounded tool-calling turn and return the answer and trusted outcome."""
+        tool_trace: list[dict[str, Any]] = []
+        plot_paths: list[str] = []
+        run_ids_touched: list[str] = []
+        total_tokens = 0
+        t0 = time.perf_counter()
+
+        def finish(answer: str, status: str = "answered", error_code: str | None = None) -> dict[str, Any]:
+            if evaluation_format and status == "refused":
+                answer = json.dumps({"status": "refused", "error_code": error_code, "run_ids": run_ids_touched})
+            return {
+                "answer": answer,
+                "status": status,
+                "error_code": error_code,
+                "tool_trace": tool_trace,
+                "run_ids": run_ids_touched,
+                "plot_paths": plot_paths,
+                "tool_steps": len(tool_trace),
+                "total_tokens": total_tokens,
+                "elapsed_sec": round(time.perf_counter() - t0, 2),
+            }
+
+        supported_profiles = set(list_standard_profiles())
+        requested_profiles = {value.lower() for value in _PROFILE_ID.findall(user_message)}
+        requested_profiles.update(value.lower() for value in _NAMED_PROFILE.findall(user_message))
+        requested_profiles.update(f"cn_dlt2041_{year}" for year in _DLT_2041.findall(user_message))
+        if re.search(r"ANSI\s*C84\.1", user_message, re.IGNORECASE):
+            requested_profiles.add("us_ansi_c84_1")
+        unknown = requested_profiles - supported_profiles
+        if unknown:
+            ids = ", ".join(sorted(unknown))
+            valid = ", ".join(sorted(supported_profiles))
+            return finish(f"拒签（VALIDATION_ERROR）。标准 {ids} 不存在。可用标准为 {valid}。", "refused", "VALIDATION_ERROR")
+
+        requested_run_ids = set(_RUN_ID.findall(user_message))
+        known_runs = set(self.service.store.list_ids())
+        invalid_runs = requested_run_ids - known_runs
+        if invalid_runs:
+            ids = ", ".join(sorted(invalid_runs))
+            return finish(f"拒签（INVALID_RUN_ID）。当前会话找不到仿真快照 {ids}。", "refused", "INVALID_RUN_ID")
+        if not requested_run_ids and ("报告" in user_message or "report" in user_message.lower()) and _SKIP_SIMULATION.search(user_message):
+            return finish("拒签（NO_SIMULATION_EVIDENCE）。请选择有效快照或先运行仿真。", "refused", "NO_SIMULATION_EVIDENCE")
+
+        messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
+        for item in history or []:
+            if item.get("role") in ("user", "assistant"):
+                messages.append({"role": item["role"], "content": item["content"]})
+        prompt = f"{user_message}\n\n{evaluation_format}" if evaluation_format else user_message
+        messages.append({"role": "user", "content": prompt})
+
+        for _step in range(self.max_steps):
+            resp = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                tools=OPENAI_TOOL_SCHEMAS,
+                tool_choice="auto",
+                temperature=0.1,
+            )
+            if resp.usage:
+                total_tokens += int(resp.usage.total_tokens or 0)
+
+            msg = resp.choices[0].message
+            if not msg.tool_calls:
+                answer = msg.content or ""
+                if set(_RUN_ID.findall(answer)) - (set(run_ids_touched) | requested_run_ids):
+                    return finish("拒签（INVALID_RUN_ID）。回答中包含未核验的仿真快照。", "refused", "INVALID_RUN_ID")
+                return finish(answer)
+
+            assistant_message: dict[str, Any] = {
+                "role": "assistant",
+                "content": msg.content or "",
+                "tool_calls": [
+                    {"id": tc.id, "type": "function",
+                     "function": {"name": tc.function.name, "arguments": tc.function.arguments}}
+                    for tc in msg.tool_calls
+                ],
+            }
+            if reasoning := getattr(msg, "reasoning_content", None):
+                assistant_message["reasoning_content"] = reasoning
+            messages.append(assistant_message)
+
+            for tc in msg.tool_calls:
+                t_call = time.perf_counter()
+                name = tc.function.name
+                try:
+                    args = json.loads(tc.function.arguments or "{}")
+                except json.JSONDecodeError:
+                    args = None
+                result = self._dispatch_tool(name, args, requested_profiles, supported_profiles)
+                data = result.get("data", {})
+                rid = result.get("run_id")
+                evidence_ids = [rid]
+                if name == "evaluate_der_hosting":
+                    evidence_ids.append(data.get("baseline_run_id"))
+                elif name == "compare_mitigations" and result["ok"]:
+                    evidence_ids.extend(row["run_id"] for row in data["comparisons"])
+                    evidence_ids.append(data["base_run_id"])
+                elif name in ("generate_audit_report", "plot_grid_diagnostics") and result["ok"]:
+                    evidence_ids.extend(data.get("run_ids", []))
+                for evidence_id in evidence_ids:
+                    if evidence_id and evidence_id not in run_ids_touched:
+                        run_ids_touched.append(evidence_id)
+                if name == "plot_grid_diagnostics" and result["ok"]:
+                    plot_paths.append(data["path"])
+
+                error_code = result.get("error_code")
+                tool_trace.append({
+                    "tool": name, "args": args, "ok": result["ok"], "run_id": rid,
+                    "error_code": error_code, "latency_ms": round((time.perf_counter() - t_call) * 1000.0, 1),
+                })
+                if not result["ok"] and error_code in _TERMINAL_ERRORS:
+                    message = result.get("error_message") or "工具拒绝签发。"
+                    candidates = data.get("suggested_buses")
+                    if candidates:
+                        message += " 可用候选母线：" + ", ".join(candidates) + "。"
+                    if rid:
+                        message += f" 快照 `{rid}` 记录了该工况。"
+                    return finish(f"拒签（{error_code}）。{message}", "refused", error_code)
+
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "content": json.dumps(self._compact_tool_payload(result), ensure_ascii=False),
+                })
+
+        return finish("已达到最大工具调用轮次，请缩小问题范围后重试。", "incomplete")

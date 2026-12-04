@@ -1,0 +1,15 @@
+! Wrapper for Official EPRI IEEE 123-Node Test Feeder
+Redirect IEEE123Master.dss
+
+! Official EPRI IEEELineCodes.DSS omits NormAmps on 336,400 ACSR trunk (LineCode 1),
+! causing OpenDSS to assign a 400 A placeholder while nominal head current is ~631 A.
+! Apply standard Kersting 336,400 ACSR 730 A rating to head switch and trunk segments.
+Edit Line.Sw1  normamps=730 emergamps=900
+Edit Line.L115 normamps=730 emergamps=900
+Edit Line.L3   normamps=730 emergamps=900
+Edit Line.L7   normamps=730 emergamps=900
+Edit Line.L10  normamps=730 emergamps=900
+
+New EnergyMeter.FeederHead element=Line.L115 terminal=1
+Set MaxControlIter=50
+Solve
