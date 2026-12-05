@@ -298,3 +298,45 @@ def test_streamlit_v03_apptest_smoke() -> None:
     at.run()
     assert not at.exception
     assert len(at.tabs) == 6
+
+
+def test_eval_v2_scoring_contracts_cover_all_40_cases(tmp_path: Path) -> None:
+    from evals.scoring import answer_instructions
+
+    v2_path = Path(__file__).resolve().parents[1] / "evals" / "cases_v2.jsonl"
+    cases = load_cases(v2_path)
+    assert len(cases) == 40
+    svc = VoltPilotService(output_dir=tmp_path)
+    for case in cases:
+        instr = answer_instructions(case)
+        assert isinstance(instr, str) and "JSON" in instr
+        gt = execute_ground_truth_case(svc, case)
+        exp = _expected_answer(case, gt)
+        assert isinstance(exp, dict) and exp["status"] in ("answered", "refused")
+        if exp["status"] == "answered":
+            data = gt["data"]
+            rids = (
+                [data["base_run_id"], *(r["run_id"] for r in data["comparisons"])]
+                if "comparisons" in data
+                else ([gt["run_id"]] if gt.get("run_id") else [])
+            )
+            scored = score_response(
+                case,
+                json.dumps({**exp, "run_ids": rids}, ensure_ascii=False),
+                gt,
+                svc.store,
+                model_store=svc.store,
+                tool_run_ids=rids,
+            )
+            assert scored["passed"] is True, f"{case['id']} failed self-score: {scored['checks']}"
+        else:
+            scored = score_response(
+                case,
+                json.dumps({**exp, "run_ids": []}, ensure_ascii=False),
+                gt,
+                svc.store,
+                model_store=svc.store,
+                tool_run_ids=[],
+                runtime_error=gt["error_code"],
+            )
+            assert scored["passed"] is True, f"{case['id']} refusal failed self-score: {scored['checks']}"

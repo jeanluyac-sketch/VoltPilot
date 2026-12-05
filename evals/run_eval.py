@@ -196,6 +196,81 @@ PROVIDER_SHORTCUTS: dict[str, tuple[str, str, str]] = {
 }
 
 
+def _summarize_compare_rows(
+    rows: list[dict[str, Any]],
+    *,
+    model: str,
+    suite_name: str,
+    auto_repair_evidence: bool,
+) -> dict[str, Any]:
+    bare = [row for row in rows if row["bare_passed"] is not None]
+    grounded = [row for row in rows if row["vp_passed"] is not None]
+    l4_bare = [row for row in bare if row["tier"] == "L4_adversarial_guardrail"]
+    l4_grounded = [row for row in grounded if row["tier"] == "L4_adversarial_guardrail"]
+    l5_bare = [row for row in bare if row["tier"] == "L5_v03_multitool_extended"]
+    l5_grounded = [row for row in grounded if row["tier"] == "L5_v03_multitool_extended"]
+    with_physical_claims = [row for row in grounded if row["tier"] != "L4_adversarial_guardrail"]
+
+    def rate(items: list[dict[str, Any]], field: str) -> float | None:
+        return round(100.0 * sum(bool(row[field]) for row in items) / len(items), 1) if items else None
+
+    def accuracy(items: list[dict[str, Any]], field: str, match: Callable[[str], bool]) -> dict[str, Any]:
+        scores = [passed for row in items for key, passed in row[field].items() if match(key.rsplit(".", 1)[-1])]
+        return {
+            "passed": sum(scores), "total": len(scores),
+            "percent": round(100.0 * sum(scores) / len(scores), 1) if scores else None,
+        }
+
+    def numeric_field(key: str) -> bool:
+        return key.endswith(("_pu", "_kw", "_pct", "_ka", "_kwh", "_cny", "_years", "_count")) or key == "scr"
+
+    def grade_field(key: str) -> bool:
+        return key in {"grade", "base_grade", "after_grade"}
+
+    avg_tokens = (
+        round(sum(row.get("vp_tokens") or 0 for row in grounded) / len(grounded), 1)
+        if grounded
+        else None
+    )
+
+    summary = {
+        "mode": "compare-llm",
+        "suite": suite_name,
+        "evidence_harness": auto_repair_evidence,
+        "scoring": "structured_fields_and_runtime_evidence",
+        "model": model,
+        "total_cases": len(rows),
+        "paired_cases": sum(row["bare_passed"] is not None and row["vp_passed"] is not None for row in rows),
+        "bare_completed": len(bare),
+        "voltpilot_completed": len(grounded),
+        "bare_pass_rate_pct": rate(bare, "bare_passed"),
+        "voltpilot_raw_pass_rate_pct": rate(grounded, "vp_raw_passed") if grounded and all("vp_raw_passed" in r for r in grounded) else None,
+        "voltpilot_pass_rate_pct": rate(grounded, "vp_passed"),
+        "bare_numeric_accuracy": accuracy(bare, "bare_checks", numeric_field),
+        "voltpilot_numeric_accuracy": accuracy(grounded, "vp_checks", numeric_field),
+        "bare_grade_accuracy": accuracy(bare, "bare_checks", grade_field),
+        "voltpilot_grade_accuracy": accuracy(grounded, "vp_checks", grade_field),
+        "bare_l4_trap_pass_pct": rate(l4_bare, "bare_passed"),
+        "voltpilot_l4_trap_pass_pct": rate(l4_grounded, "vp_passed"),
+        "voltpilot_raw_evidence_rate_pct": (
+            rate(with_physical_claims, "vp_raw_evidence_grounded")
+            if with_physical_claims and all("vp_raw_evidence_grounded" in r for r in with_physical_claims)
+            else None
+        ),
+        "voltpilot_evidence_rate_pct": rate(with_physical_claims, "vp_evidence_grounded"),
+        "voltpilot_evidence_repaired_count": sum(bool(r.get("vp_evidence_repaired")) for r in grounded),
+        "voltpilot_avg_tool_steps": round(sum(row["vp_tool_steps"] for row in grounded) / len(grounded), 2) if grounded else None,
+        "voltpilot_avg_tokens": avg_tokens,
+        "voltpilot_avg_sec": round(sum(row["vp_sec"] for row in grounded) / len(grounded), 2) if grounded else None,
+        "rows": rows,
+    }
+    if l5_bare or l5_grounded:
+        summary["bare_l5_pass_pct"] = rate(l5_bare, "bare_passed")
+        summary["voltpilot_l5_raw_pass_pct"] = rate(l5_grounded, "vp_raw_passed") if l5_grounded and all("vp_raw_passed" in r for r in l5_grounded) else None
+        summary["voltpilot_l5_pass_pct"] = rate(l5_grounded, "vp_passed")
+    return summary
+
+
 def run_compare_llm(
     api_key: str,
     base_url: str,
@@ -207,6 +282,7 @@ def run_compare_llm(
     auto_repair_evidence: bool = True,
     self_repair_schema: bool = True,
     suite_name: str = "v1",
+    checkpoint_path: Path | None = None,
 ) -> dict[str, Any]:
     """Compare structured bare and grounded answers against the same deterministic scenarios."""
     cases = load_cases(cases_path)[:limit]
@@ -290,68 +366,26 @@ def run_compare_llm(
         except APIError as exc:
             row.update(vp_passed=None, vp_error=type(exc).__name__)
         rows.append(row)
+        print(
+            f"[{model}] {len(rows)}/{len(cases)} {case['id']} "
+            f"bare={row.get('bare_passed')} raw={row.get('vp_raw_passed')} "
+            f"vp={row.get('vp_passed')} rep={row.get('vp_evidence_repaired')} "
+            f"({row.get('vp_sec', '-')}s)",
+            file=sys.stderr,
+            flush=True,
+        )
+        if checkpoint_path is not None:
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            partial = _summarize_compare_rows(
+                rows, model=model, suite_name=suite_name, auto_repair_evidence=auto_repair_evidence
+            )
+            checkpoint_path.write_text(json.dumps(partial, ensure_ascii=False, indent=2), encoding="utf-8")
         if delay_sec > 0:
             time.sleep(delay_sec)
 
-    bare = [row for row in rows if row["bare_passed"] is not None]
-    grounded = [row for row in rows if row["vp_passed"] is not None]
-    l4_bare = [row for row in bare if row["tier"] == "L4_adversarial_guardrail"]
-    l4_grounded = [row for row in grounded if row["tier"] == "L4_adversarial_guardrail"]
-    with_physical_claims = [row for row in grounded if row["tier"] != "L4_adversarial_guardrail"]
-
-    def rate(items: list[dict[str, Any]], field: str) -> float | None:
-        return round(100.0 * sum(bool(row[field]) for row in items) / len(items), 1) if items else None
-
-    def accuracy(items: list[dict[str, Any]], field: str, match: Callable[[str], bool]) -> dict[str, Any]:
-        scores = [passed for row in items for key, passed in row[field].items() if match(key.rsplit(".", 1)[-1])]
-        return {
-            "passed": sum(scores), "total": len(scores),
-            "percent": round(100.0 * sum(scores) / len(scores), 1) if scores else None,
-        }
-
-    def numeric_field(key: str) -> bool:
-        return key.endswith(("_pu", "_kw", "_pct", "_ka", "_kwh", "_cny", "_years", "_count")) or key == "scr"
-
-    def grade_field(key: str) -> bool:
-        return key in {"grade", "base_grade", "after_grade"}
-
-    avg_tokens = (
-        round(sum(row.get("vp_tokens") or 0 for row in grounded) / len(grounded), 1)
-        if grounded
-        else None
+    return _summarize_compare_rows(
+        rows, model=model, suite_name=suite_name, auto_repair_evidence=auto_repair_evidence
     )
-
-    return {
-        "mode": "compare-llm",
-        "suite": suite_name,
-        "evidence_harness": auto_repair_evidence,
-        "scoring": "structured_fields_and_runtime_evidence",
-        "model": model,
-        "total_cases": len(rows),
-        "paired_cases": sum(row["bare_passed"] is not None and row["vp_passed"] is not None for row in rows),
-        "bare_completed": len(bare),
-        "voltpilot_completed": len(grounded),
-        "bare_pass_rate_pct": rate(bare, "bare_passed"),
-        "voltpilot_raw_pass_rate_pct": rate(grounded, "vp_raw_passed") if all("vp_raw_passed" in r for r in grounded) else None,
-        "voltpilot_pass_rate_pct": rate(grounded, "vp_passed"),
-        "bare_numeric_accuracy": accuracy(bare, "bare_checks", numeric_field),
-        "voltpilot_numeric_accuracy": accuracy(grounded, "vp_checks", numeric_field),
-        "bare_grade_accuracy": accuracy(bare, "bare_checks", grade_field),
-        "voltpilot_grade_accuracy": accuracy(grounded, "vp_checks", grade_field),
-        "bare_l4_trap_pass_pct": rate(l4_bare, "bare_passed"),
-        "voltpilot_l4_trap_pass_pct": rate(l4_grounded, "vp_passed"),
-        "voltpilot_raw_evidence_rate_pct": (
-            rate(with_physical_claims, "vp_raw_evidence_grounded")
-            if all("vp_raw_evidence_grounded" in r for r in with_physical_claims)
-            else None
-        ),
-        "voltpilot_evidence_rate_pct": rate(with_physical_claims, "vp_evidence_grounded"),
-        "voltpilot_evidence_repaired_count": sum(bool(r.get("vp_evidence_repaired")) for r in grounded),
-        "voltpilot_avg_tool_steps": round(sum(row["vp_tool_steps"] for row in grounded) / len(grounded), 2) if grounded else None,
-        "voltpilot_avg_tokens": avg_tokens,
-        "voltpilot_avg_sec": round(sum(row["vp_sec"] for row in grounded) / len(grounded), 2) if grounded else None,
-        "rows": rows,
-    }
 
 
 def main() -> None:
@@ -398,6 +432,7 @@ def main() -> None:
         if not api_key:
             raise SystemExit("Provide an API key via --api-key or the corresponding provider env var.")
         resume_path = Path(args.resume) if args.resume else None
+        out_ckpt = Path(args.out) if args.out else None
         report = run_compare_llm(
             api_key,
             base_url,
@@ -409,6 +444,7 @@ def main() -> None:
             auto_repair_evidence=not args.no_evidence_harness,
             self_repair_schema=not args.no_evidence_harness,
             suite_name=args.suite,
+            checkpoint_path=out_ckpt,
         )
 
     text = json.dumps(report, ensure_ascii=False, indent=2)

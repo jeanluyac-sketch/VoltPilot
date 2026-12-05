@@ -98,30 +98,6 @@ def _expected_answer(case: dict[str, Any], result: dict[str, Any]) -> dict[str, 
 
     data = result["data"]
     expected = {"status": "answered", "standard_profile": result["standard_profile"]}
-    if case["tool"] == "estimate_bess_economics":
-        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
-        fields = (
-            "若有结论，字段为 status（固定为 answered）、tariff_profile、run_ids（无潮流快照时填 []）和 metrics。"
-            f"metrics 是对象，只包含 {metrics}。"
-        )
-        return intro + fields + "数值保留工具精度。"
-
-    if case["tool"] == "run_qsts_24h":
-        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
-        fields = (
-            "若有结论，字段为 status（固定为 answered）、standard_profile、grade（填 summary.worst_grade）、"
-            f"run_ids（含 worst_hour_run_id）和 metrics。metrics 只包含 {metrics}。"
-        )
-        return intro + fields + "评级用 GREEN、YELLOW、RED 或 UNKNOWN；数值保留工具精度。"
-
-    if case["tool"] == "scan_feeder_hosting_map":
-        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
-        fields = (
-            "若有结论，字段为 status（固定为 answered）、standard_profile、grade（填 baseline_grade）、"
-            f"run_ids（含 baseline_run_id）和 metrics。metrics 只包含 {metrics}。"
-        )
-        return intro + fields + "评级用 GREEN、YELLOW、RED 或 UNKNOWN；数值保留工具精度。"
-
     if case["tool"] == "compare_mitigations_pipeline":
         return {
             **expected,

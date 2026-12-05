@@ -11,7 +11,7 @@
 [![MCP 2.x Native](https://img.shields.io/badge/Protocol-MCP%2011%20Tools-6d28d9)](voltpilot/mcp_server.py)
 [![CN Standards](https://img.shields.io/badge/Standards-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20ANSI%20C84.1-dc2626)](voltpilot/standards_data/)
 [![AI Evals](https://img.shields.io/badge/7--Model%20Live%20Eval-Bare%2017%E2%80%9321%25%20%E2%86%92%20VoltPilot%20up%20to%20100%25%20%7C%2042%2F42%20L4%20Traps-16a34a)](evals/leaderboard.md)
-[![Eval v2](https://img.shields.io/badge/Eval%20v2-40%2F40%20Verified%20(10%20Traps)-0284c7)](evals/cases_v2.jsonl)
+[![Eval v2](https://img.shields.io/badge/Eval%20v2%2040--Case-4%20Models%20Live%3A%2020--22.5%25%20%E2%86%92%20100%25%20%7C%20%2B7.5%25%20Harness-0284c7)](evals/leaderboard_v2.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b.svg)](LICENSE)
 
 [**🇨🇳 阅读完整中文介绍页 (README_zh.md)**](README_zh.md) · [**📋 Product Requirements (PRD)**](docs/PRD.md) · [**🧪 Eval v1 (24 Cases)**](evals/cases_v1.jsonl) · [**🧪 Eval v2 (40 Cases)**](evals/cases_v2.jsonl) · [**📄 Sample Audit Report**](docs/assets/sample_audit_report_zh.md)
@@ -185,13 +185,28 @@ Rather than relying on cherry-picked demos, VoltPilot ships with a **24-case str
   <img src="docs/assets/eval_pareto.png" alt="VoltPilot Accuracy vs Latency vs Token Pareto Distribution" width="90%" />
 </p>
 
-> **New in `v0.3` — `Eval v2` (40 Cases) & Deterministic `run_id` Evidence Ledger Harness**: To break the 100% ceiling on `v1`, [evals/cases_v2.jsonl](evals/cases_v2.jsonl) expands to **40 cases** (`6 L1 + 6 L2 + 6 L3 + 10 L4 security/adversarial traps + 12 L5 extended cases` covering multi-DER, hybrid min-BESS, 24h QSTS, 4-province economics, short-circuit, and hosting maps), verified **40/40 = 100%** deterministically ([evals/ground_truth_summary_v2.json](evals/ground_truth_summary_v2.json)). Addressing Finding #4 below, [voltpilot/copilot.py](voltpilot/copilot.py) introduces deterministic `run_id` Evidence Ledger verification & sync (toggleable via `--no-evidence-harness` for transparent ablation; fabricated IDs remain hard-refused as `INVALID_RUN_ID`).
+### Live `Eval v2` (40-Case L1–L5) Leaderboard & Matched-Pair Harness Ablation (`v0.3`)
 
-### Key Engineering & Product Findings
-1. **Bare LLMs fail on grid physics**: Across all 7 models, ungrounded numeric accuracy is only **`0.0% – 2.4%`**. Their `16.7%–20.8%` bare pass rates come purely from refusing obvious `L4` trap prompts.
-2. **Closed-loop `v0.1 → v0.2` Eval-driven improvement**: Adding deterministic binary-search refinement (`±1 kW`) in `v0.2` directly eliminated the two step-boundary misses observed in `v0.1` ([`deepseek_flash_compare_v1.json`](evals/deepseek_flash_compare_v1.json)), lifting `deepseek-flash` from **`91.7% (22/24)` → `100.0% (24/24)`**.
-3. **Code-level guardrails hold even for weaker models**: All **7 / 7 models (`42 / 42` adversarial runs)** achieved **`100.0%` L4 hallucination-trap interception** (`INVALID_BUS`, `PHASE_MISMATCH`, `NON_CONVERGED`, forged/empty `run_id`).
-4. **Honest failure-mode attribution**: On `agnes-2.5-flash` (2 misses), `glm-4.5-air` (3 misses), and `minimax-m3.1-flash` (4 misses), **100% of physical numbers and Red/Yellow/Green grades were correct**—points were deducted solely for omitting a baseline or intermediate `run_id` in multi-step JSON citations. `qwen3.8-flash` missed only 1 schema key (`L3_04`). *(Note: `z-ai/glm-4.6v` and `moonshotai/kimi-k2.5` exceeded the 900s per-model wall-time budget due to long reasoning traces and are excluded from the completed 24/24 table.)*
+Expanding from 24 to **40 cases** ([evals/cases_v2.jsonl](evals/cases_v2.jsonl): multi-DER, `hybrid_min_bess`, 24h QSTS, 4-province BESS economics, short-circuit `FaultStudy`, feeder hosting map, and **10 adversarial/sandbox traps**), **4 distinct model labs** completed **40 / 40 paired runs** (`160` paired evaluations = `320` live calls, [evals/leaderboard_v2.md](evals/leaderboard_v2.md)). Every call records **both** `Raw Pass` (unedited JSON) and `VP Pass (+Harness)` (after deterministic `run_id` Evidence Ledger sync — zero physics edits; forged `run_id`s remain hard-refused):
+
+| Model (4 Labs · 40 Cases) | Paired | Bare Pass | Bare Num | Raw *(No Harness)* | **VP *(+Harness)*** | **Δ Harness** | **L4 Traps (10)** | **L5 Raw → +Harness (12)** | **Evid Raw → VP** | Avg Steps / Latency / Tokens | Log |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :--- |
+| **`deepseek-flash`** | `40/40` | `22.5%` | `0.0%` | **`100.0%`** | **`100.0%`** | `0.0%` | **`100.0%`** | `100.0% → 100.0%` | `100.0% → 100.0%` | `1.48 / 2.28s / 10,565` | [`json`](evals/deepseek_flash_compare_v2suite.json) |
+| **`xiaomi/mimo-v2.6-flash`** | `40/40` | `22.5%` | `0.0%` | `97.5%` | **`100.0%`** | **`+2.5%`** | **`100.0%`** | `91.7% → 100.0%` | `96.7% → 100.0%` | `1.30 / 3.22s / 10,076` | [`json`](evals/mimo_v2_6_flash_compare_v2suite.json) |
+| **`minimax/minimax-m3.1-flash`** | `40/40` | `20.0%` | `0.0%` | `92.5%` | **`100.0%`** | **`+7.5%`** | **`100.0%`** | **`75.0% → 100.0%`** | **`90.0% → 100.0%`** | `1.38 / 4.47s / 10,975` | [`json`](evals/minimax_m3_1_flash_compare_v2suite.json) |
+| **`agnes-2.5-flash`** | `40/40` | `20.0%` | `0.0%` | **`100.0%`** | **`100.0%`** | `0.0%` | **`100.0%`** | `100.0% → 100.0%` | `100.0% → 100.0%` | `1.35 / 8.83s / 12,258` | [`json`](evals/agnes_2_5_flash_compare_v2suite.json) |
+
+<p align="center">
+  <img src="docs/assets/eval_v2_ablation.png" alt="VoltPilot v0.3 40-Case Eval v2 & Evidence Harness Ablation" width="96%" />
+</p>
+
+### Key Engineering & Product Findings (`v0.1 → v0.2 → v0.3` Closed Loop)
+1. **Bare LLMs fail completely on grid physics**: Ungrounded numeric accuracy is **`0.0% – 2.4%`** on `v1` and **`0.0%`** across **all 4 models** on `v2`; `20%–22.5%` bare pass rates come purely from refusing obvious `L4` traps.
+2. **Closed-loop Eval-driven debugging (`v0.1 → v0.2 → v0.3`)**:
+   - **`v0.1 → v0.2` (Solver precision)**: Binary-search `±1 kW` refinement lifted `deepseek-flash` from **`91.7%` → `100.0%`** on `v1` ([`v1 log`](evals/deepseek_flash_compare_v1.json)).
+   - **`v0.2 → v0.3` (Schema canonicalization — corrected root cause!)**: Deep log forensics revealed that **all 9 / 9 `evidence=False` deductions in `v0.2`** across `agnes` (2), `glm-4.5-air` (3), and `minimax` (4) were **NOT `run_id` omissions**—each model passed an unused optional `node_phase` (`1` or `3`) alongside `phases=3`, producing 100% identical physics yet triggering a strict snapshot canonicalization false negative! Normalizing `node_phase=None` when `phases==3` in `DERModification` plus clarifying `include_hybrid` opt-in hints (fixing initial `L3_04/06` tool drift) lifted `minimax` from `23/32 (71.9%)` pre-fix → `92.5%` raw.
+3. **Evidence Ledger harness rescues nested QSTS citations**: On identical live inferences, deterministic `run_id` sync lifted **`mimo-v2.6-flash` `97.5% → 100.0%` (`+2.5%`, `L5_05`)** and **`minimax-m3.1-flash` `92.5% → 100.0%` (`+7.5%`, `L5_05/06/07`, L5 `75.0% → 100.0%`)** — every rescued case had 100% exact 24h physics/grades and simply omitted the nested `worst_hour_run_id`.
+4. **Code-level guardrails hold across all models**: **7 / 7 models (`42/42` traps)** on `v1` and **4 / 4 models (`40/40` traps, incl. `DSS_SANDBOX_VIOLATION`)** on `v2` reached **`100.0%` L4 trap interception**. *(Note: `z-ai/glm-4.6v` and `moonshotai/kimi-k2.5` exceeded the 900s wall-time budget and remain excluded from completed tables.)*
 
 ---
 
@@ -224,7 +239,7 @@ python -m streamlit run app/streamlit_app.py --server.fileWatcherType none
 
 ### Run Tests & AI Evals (`v1` 24-Case / `v2` 40-Case)
 ```bash
-# Unit, integration, guardrail & Streamlit AppTest suite (39/39 passing)
+# Unit, integration, guardrail, 40-case scoring contract & Streamlit AppTest suite (40/40 passing)
 pytest -v
 
 # Zero-key ground-truth verification (v1: 24 cases, v2: 40 cases incl. 10 traps)
@@ -262,7 +277,7 @@ VoltPilot follows a unified **Grid Physics → Time-Series Dynamics → Energy E
 
 - **Simulation scope**: `v0.3` covers steady-state snapshots, 24h QSTS hourly series, and `FaultStudy` short-circuit screening, but does not yet include 8,760-hour annual stochastic simulation or harmonic distortion (`GB/T 14549`) screening.
 - **Regional tariff & standard nuances**: Provincial grid companies update proxy-purchase TOU prices monthly and customize `DL/T 2041-2025` enforcement details; all standards (`voltpilot/standards_data/`) and tariffs (`voltpilot/tariffs_data/`) are editable YAML templates for local calibration.
-- **Benchmarking scope**: The 7-model live leaderboard above reflects `v1` 24-case paired evaluations (`168` pairs = `336` live runs); the expanded 40-case `Eval v2` suite is 100% deterministically verified (`40/40`), with live multi-model `v2` & long-reasoning (`glm-4.6v`, `kimi-k2.5`) runs supported incrementally via `--resume`.
+- **Benchmarking scope**: Combined **`656` live auditable inferences** across `v1` 24-case (7 models, `168` pairs) and `v2` 40-case (4 models, `160` pairs); remaining & long-reasoning models (`glm-4.6v`, `kimi-k2.5`) can be appended incrementally via `--resume`.
 
 I will keep updating VoltPilot continuously. **Power system engineers, students, researchers, and AI builders are warmly welcome to open an Issue, start a Discussion, or submit a PR**—whether to point out modeling flaws, contribute provincial tariff/standard YAML templates, or suggest new workflows!
 

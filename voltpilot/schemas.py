@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 GradeLevel = Literal["GREEN", "YELLOW", "RED", "UNKNOWN"]
@@ -21,6 +21,16 @@ class DERModification(BaseModel):
     phases: int = Field(3, ge=1, le=3, description="Number of phases (1 or 3; defaults to 3 if bus is 3-phase)")
     node_phase: int | None = Field(None, ge=1, le=3, description="Optional single-phase terminal (1, 2, or 3) when phases=1")
     name: str | None = Field(None, description="Optional custom OpenDSS element name")
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clear_unused_node_phase_for_three_phase(cls, data: Any) -> Any:
+        if isinstance(data, dict) and data.get("phases", 3) == 3:
+            if "node_phase" in data and data["node_phase"] is not None:
+                cleaned = dict(data)
+                cleaned["node_phase"] = None
+                return cleaned
+        return data
 
 
 class ViolationItem(BaseModel):

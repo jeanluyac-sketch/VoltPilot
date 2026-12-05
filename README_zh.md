@@ -11,7 +11,7 @@
 [![标准 MCP 协议](https://img.shields.io/badge/AI%20协议-MCP%2011%20Tools-6d28d9)](voltpilot/mcp_server.py)
 [![中国最新配网国标](https://img.shields.io/badge/国标合规-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20GB%2FT%2015543-dc2626)](voltpilot/standards_data/)
 [![7 模型实测榜单](https://img.shields.io/badge/7%20模型实测榜单-裸模型%2017%E2%80%9321%25%20%E2%86%92%20VoltPilot%20最高%20100%25%20%7C%2042%2F42%20防幻觉-16a34a)](evals/leaderboard.md)
-[![Eval v2](https://img.shields.io/badge/Eval%20v2-40%2F40%20真值验证%20(含%2010%20陷阱)-0284c7)](evals/cases_v2.jsonl)
+[![Eval v2](https://img.shields.io/badge/Eval%20v2%2040%E9%A2%98-4%20%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%2020--22.5%25%20%E2%86%92%20100%25%20%7C%20%2B7.5%25%20Harness-0284c7)](evals/leaderboard_v2.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b.svg)](LICENSE)
 
 [**🌐 English README**](README.md) · [**📋 产品需求文档 (PRD)**](docs/PRD.md) · [**🧪 Eval v1 (24题)**](evals/cases_v1.jsonl) · [**🧪 Eval v2 (40题)**](evals/cases_v2.jsonl) · [**📄 中文溯源工程报告样例**](docs/assets/sample_audit_report_zh.md)
@@ -189,13 +189,27 @@ flowchart LR
   <img src="docs/assets/eval_pareto.png" alt="VoltPilot 7 模型准确率-时延-Token 帕累托分布" width="90%" />
 </p>
 
-> **`v0.3` 新增 `Eval v2`（40 题）与 `run_id` 证据账本 Harness**：为打破 `v1` 的 100% 满分天花板，[evals/cases_v2.jsonl](evals/cases_v2.jsonl) 扩展至 **40 题**（6×L1 + 6×L2 + 6×L3 + **10×L4 对抗陷阱** + **12×L5 跨工具扩展**：多节点 DER、联合最小配储、24h QSTS、四省经济性、短路校核、全网排行），确定性真值验证 **40/40 = 100%**（[evals/ground_truth_summary_v2.json](evals/ground_truth_summary_v2.json)）。同时针对下述洞察 #4，[voltpilot/copilot.py](voltpilot/copilot.py) 新增确定性 `run_id` 证据账本校验与自动补全护栏（支持 `--no-evidence-harness` 做严格消融对比，且对伪造快照仍硬拒签 `INVALID_RUN_ID`）。
+> **`v0.3` 实测：`Eval v2`（40 题 L1–L5）4 模型在线榜单与 Evidence Ledger 消融实验**  
+> 在涵盖 **多节点 DER、联合最小配储、24h QSTS、四省经济性、短路校核、全网排行与 10 道对抗/沙箱陷阱** 的 40 题扩展集（[evals/cases_v2.jsonl](evals/cases_v2.jsonl)）上，4 大阵营模型均跑满 **40 / 40 配对评测**（合计 **160 组配对 = 320 次在线推理**，全量日志见 [evals/leaderboard_v2.md](evals/leaderboard_v2.md)）。同一次推理严格同步记录 **原始输出 (`Raw Pass`)** 与 **接入确定性 `run_id` 证据账本后 (`+Harness`)** 的配对得分（绝不修改物理数值，伪造 `run_id` 仍硬拒签）：
 
-### 四条核心评测洞察（AI 产品经理级误差归因）
-1. **裸模型在电力物理计算上几乎全面失效**：7 个模型无工具时的物理数值准确率仅为 **`0.0% – 2.4%`**；所谓 `16.7%–20.8%` 的裸答通过率几乎全来自拒答明显荒谬的 `L4` 陷阱题。
-2. **用 Eval 驱动产品迭代的完整闭环（`v0.1 → v0.2`）**：`v0.1` 中 `deepseek-flash` 因固定粗步长扫描错失 `L2_02`/`L2_05` 两题（`91.7%`，见历史日志 [`deepseek_flash_compare_v1.json`](evals/deepseek_flash_compare_v1.json)）；`v0.2` 上线二分法 `±1 kW` 精确边界后，**同一模型直接跃升至 `100.0% (24/24)` 满分**。
-3. **代码级安全护栏兜底所有模型**：无论底层模型工具调用强弱，**全部 7 / 7 模型（`42 / 42` 次对抗陷阱测试）实现 `100.0%` L4 幻觉拦截**，证明安全底线不能只靠 Prompt，必须靠确定性代码护栏。
-4. **坦诚区分“算错物理”与“漏引快照”**：`agnes-2.5-flash`（失 2 题）、`glm-4.5-air`（失 3 题）、`minimax-m3.1-flash`（失 4 题）的**物理数值与红黄绿评级全部 100% 正确**，扣分原因均是多步治理场景下在 JSON `run_ids` 数组中漏列了基线/中间快照 ID；`qwen3.8-flash` 仅在 `L3_04` 多出一个 schema 键。*（注：`z-ai/glm-4.6v` 与 `moonshotai/kimi-k2.5` 因长思考链在 OpenRouter 上超出单模型 900s 预算，按严谨口径未计入 24/24 主榜。）*
+| 模型（4 大阵营 · 40 题） | 完成度 | 裸模型通过率 | 裸模型数值 | Raw *(无 Harness)* | **VP *(+Harness)*** | **Δ Harness** | **L4 陷阱 (10题)** | **L5 Raw → +Harness (12题)** | **证据 Raw → VP** | 平均步数 / 耗时 / Token | 原始日志 |
+| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :---: | :---: |
+| **`deepseek-flash`** | `40/40` | `22.5%` | `0.0%` | **`100.0%`** | **`100.0%`** | `0.0%` | **`100.0%`** | `100.0% → 100.0%` | `100.0% → 100.0%` | `1.48 / 2.28s / 10,565` | [`json`](evals/deepseek_flash_compare_v2suite.json) |
+| **`xiaomi/mimo-v2.6-flash`** | `40/40` | `22.5%` | `0.0%` | `97.5%` | **`100.0%`** | **`+2.5%`** | **`100.0%`** | `91.7% → 100.0%` | `96.7% → 100.0%` | `1.30 / 3.22s / 10,076` | [`json`](evals/mimo_v2_6_flash_compare_v2suite.json) |
+| **`minimax/minimax-m3.1-flash`** | `40/40` | `20.0%` | `0.0%` | `92.5%` | **`100.0%`** | **`+7.5%`** | **`100.0%`** | **`75.0% → 100.0%`** | **`90.0% → 100.0%`** | `1.38 / 4.47s / 10,975` | [`json`](evals/minimax_m3_1_flash_compare_v2suite.json) |
+| **`agnes-2.5-flash`** | `40/40` | `20.0%` | `0.0%` | **`100.0%`** | **`100.0%`** | `0.0%` | **`100.0%`** | `100.0% → 100.0%` | `100.0% → 100.0%` | `1.35 / 8.83s / 12,258` | [`json`](evals/agnes_2_5_flash_compare_v2suite.json) |
+
+<p align="center">
+  <img src="docs/assets/eval_v2_ablation.png" alt="VoltPilot v0.3 40题 Eval v2 实测与 Evidence Ledger 消融对比" width="96%" />
+</p>
+
+### 四条核心评测洞察（`v0.1 → v0.2 → v0.3` 完整误差归因闭环）
+1. **裸模型在电力物理计算上全面失效**：`v1` 7 模型裸答数值准确率仅 **`0.0% – 2.4%`**；在更贴近真实工程的 `v2` 40 题上，**4 个模型裸答数值准确率全部为 `0.0%`**，所谓 `20%–22.5%` 通过率几乎全来自拒答明显荒谬的 `L4` 陷阱题。
+2. **三代 Eval 驱动产品与 Harness 迭代闭环**：
+   - **`v0.1 → v0.2`（物理求解器精修）**：`deepseek-flash` 在 `v0.1` 因粗步长扫描错失 `L2_02`/`L2_05`（`91.7%`，[`deepseek_flash_compare_v1.json`](evals/deepseek_flash_compare_v1.json)），上线 `±1 kW` 二分精修后跃升至 **`100.0% (24/24)`**；
+   - **`v0.2 → v0.3`（Schema 规范化 + 证据账本 Harness）**：对历史 JSON 日志深度复盘后发现，**`v0.2` 中 `agnes`(2题)、`glm-4.5-air`(3题)、`minimax`(4题) 的全部 9/9 次 `evidence: False` 扣分，实际源于模型在 `phases=3` 三相调用时顺手填入了冗余单相参数 `node_phase`（`1` 或 `3`），物理计算 100% 精确但触发了快照严格比对假阴性**（此前误判为漏引 `run_id`，特此更正）。我们在 `DERModification` 中加入三相自动规范化（`phases==3 ⇒ node_phase=None`）并明确 `include_hybrid` 仅在用户显式要求时开启（修复初测 `L3_04/06` 参数漂移：`minimax` 初测 `23/32 = 71.9%` → Raw `92.5%`）。
+3. **Evidence Ledger Harness 精准兜底嵌套快照遗漏**：在 40 题 `Eval v2` 同一轮推理上，确定性 `run_id` 账本精准修复了 **4 道 `24h QSTS` 用例**（`mimo`: `L5_05`，`+2.5%`；`minimax`: `L5_05 / L5_06 / L5_07`，**`+7.5%`，L5 从 `75.0% → 100.0%`**）——这些用例模型所有 24 小时物理指标与评级全对，仅遗漏了 `run_qsts_24h` 嵌套返回的 `worst_hour_run_id`。
+4. **代码级安全护栏兜底全部模型**：`v1` **7/7 模型（`42/42` 陷阱）** 与 `v2` **4/4 模型（`40/40` 陷阱，含 `.dss` 命令注入与路径穿越 `DSS_SANDBOX_VIOLATION`）** 均实现 **`100.0%` L4 拦截**。*（注：`z-ai/glm-4.6v` 与 `moonshotai/kimi-k2.5` 因长思考链超出 900s 预算未计入主榜；`qwen3.8-flash` / `glm-4.5-air` / `step-3.7-flash` 的 `v2` 40 题可通过 `--resume` 随时补测。）*
 
 ---
 
@@ -230,7 +244,7 @@ python -m streamlit run app/streamlit_app.py --server.fileWatcherType none
 
 ### 4. 运行单元测试与 AI Eval 评测（`v1` 24 题 / `v2` 40 题）
 ```powershell
-# 全量单元测试、国标验证、MCP 契约与 Streamlit 冒烟检查（39/39 通过）
+# 全量单元测试、国标验证、MCP 契约、40 题评分契约与 Streamlit 冒烟检查（40/40 通过）
 pytest -v
 
 # 免 Key 核验 Eval v1（24 题）与 Eval v2（40 题，含 10 道安全/对抗陷阱）
@@ -267,7 +281,7 @@ VoltPilot 的愿景不是停留在静态玩具脚本，而是构建面向新型�
 
 - **仿真维度仍有扩展空间**：`v0.3` 已覆盖稳态断面、24h QSTS 时序与 `FaultStudy` 短路电流校核，但尚未覆盖 8,760 小时全年随机场景以及电能质量谐波（`GB/T 14549`）校核；
 - **各省电价与导则细则按月浮动**：各地省网公司的代理购电分时单价按月公布、`DL/T 2041-2025` 执行细则因省而异，内置国标（`voltpilot/standards_data/`）与电价（`voltpilot/tariffs_data/`）均以透明 YAML 提供，方便按当地真实口径校准；
-- **在线多模型评测口径说明**：上方 7 模型实测榜单基于 `v1` 24 题套件实跑（`168` 组配对 = `336` 次推理）；新增的 40 题 `Eval v2` 已通过 100% 确定性物理真值核验，后续可按需接入在线 API 跑完 `v2` 与长思考链模型（`glm-4.6v` / `kimi-k2.5`）。
+- **在线多模型评测口径说明**：`v1` 24 题主榜已完成 7 大模型（`168` 组配对 = `336` 次推理），`v2` 40 题扩展榜已完成 4 大模型（`160` 组配对 = `320` 次推理，合计 **656 次公开可审计在线推理**）；其余模型与长思考链模型（`glm-4.6v` / `kimi-k2.5`）均支持 `--resume` 断点续跑补齐。
 
 作为一名电力系统专业学生与能源 AI 开源爱好者，我会持续维护并尽快推进后续版本更新。**非常欢迎电力一线工程师、高校老师同学以及 AI 开发者通过 GitHub Issue / Discussion / Pull Request 批评指正、提出修改意见或分享真实业务需求**——哪怕是一条国标参数纠错、一个更贴近现场的配网工况，或者一句产品体验建议，都会极大帮助这个项目变得更扎实、更好用！
 

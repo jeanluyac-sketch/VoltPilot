@@ -183,16 +183,136 @@ def render_pareto_chart(records: list[dict[str, Any]], out_path: Path) -> None:
     plt.close(fig)
 
 
-def main() -> None:
-    records = collect_benchmarks(suite="v1")
+def render_leaderboard_v2_markdown(records: list[dict[str, Any]]) -> str:
+    lines = [
+        "# VoltPilot v0.3 Multi-Model AI Eval v2 Leaderboard (40-Case L1–L5 Suite + Harness Ablation)",
+        "",
+        "All models run strictly matched-pair Bare vs. VoltPilot evaluations on `evals/cases_v2.jsonl` "
+        "(6×L1 + 6×L2 + 6×L3 + 10×L4 adversarial/sandbox traps + 12×L5 multi-tool extended cases). "
+        "`Raw Pass` / `Raw Evid` measure the model's exact unedited JSON **before** deterministic `run_id` Evidence Ledger sync; "
+        "`VP Pass` / `VP Evid` measure the exact same inference **after** ledger sync (zero physics edits; fabricated `run_id`s remain hard-refused).",
+        "",
+        "| Model | Paired | Bare Pass | Raw Pass *(No Harness)* | **VP Pass *(+Harness)*** | **Δ Harness** | **Numeric Acc** | **Grade Match** | **L4 Traps (10)** | **L5 Extended (12)** | Raw → VP Evid (`run_id`) | Avg Steps / Latency / Tokens | Log |",
+        "| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | :---: | :---: | :--- |",
+    ]
+    for r in records:
+        vp_num = (r.get("voltpilot_numeric_accuracy") or {}).get("percent")
+        vp_grade = (r.get("voltpilot_grade_accuracy") or {}).get("percent")
+        raw_p = r.get("voltpilot_raw_pass_rate_pct")
+        vp_p = r.get("voltpilot_pass_rate_pct") or 0.0
+        delta = f"+{vp_p - raw_p:.1f}%" if raw_p is not None and vp_p > raw_p else ("0.0%" if raw_p is not None else "-")
+        raw_ev = r.get("voltpilot_raw_evidence_rate_pct")
+        vp_ev = r.get("voltpilot_evidence_rate_pct") or 0.0
+        ev_str = f"{raw_ev:.1f}% → **{vp_ev:.1f}%**" if raw_ev is not None else f"**{vp_ev:.1f}%**"
+        tok = _avg_tokens(r)
+        l5 = r.get("voltpilot_l5_pass_pct")
+        lines.append(
+            f"| `{r['model']}` | {r.get('paired_cases', 0)}/{r.get('total_cases', 40)} "
+            f"| {r.get('bare_pass_rate_pct', 0):.1f}% "
+            f"| {f'{raw_p:.1f}%' if raw_p is not None else '-'} "
+            f"| **{vp_p:.1f}%** "
+            f"| **{delta}** "
+            f"| **{vp_num if vp_num is not None else 0:.1f}%** "
+            f"| **{vp_grade if vp_grade is not None else 0:.1f}%** "
+            f"| **{r.get('voltpilot_l4_trap_pass_pct', 0):.1f}%** "
+            f"| **{f'{l5:.1f}%' if l5 is not None else '-'}** "
+            f"| {ev_str} "
+            f"| {r.get('voltpilot_avg_tool_steps', '-')} / {r.get('voltpilot_avg_sec', '-')}s / {tok:.0f} "
+            f"| [`{r['file']}`]({r['file']}) |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def render_v2_ablation_chart(records: list[dict[str, Any]], out_path: Path) -> None:
+    """Render side-by-side Bare -> VoltPilot Raw -> VoltPilot (+Evidence Harness) ablation chart."""
     if not records:
+        return
+    plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans", "Arial"]
+    plt.rcParams["axes.unicode_minus"] = False
+
+    models = [r["model"].split("/")[-1] for r in records]
+    x = np.arange(len(models))
+    bare_pass = [float(r.get("bare_pass_rate_pct") or 0.0) for r in records]
+    raw_pass = [float(r.get("voltpilot_raw_pass_rate_pct") if r.get("voltpilot_raw_pass_rate_pct") is not None else (r.get("voltpilot_pass_rate_pct") or 0.0)) for r in records]
+    vp_pass = [float(r.get("voltpilot_pass_rate_pct") or 0.0) for r in records]
+    vp_l4 = [float(r.get("voltpilot_l4_trap_pass_pct") or 0.0) for r in records]
+    vp_l5 = [float(r.get("voltpilot_l5_pass_pct") or 0.0) for r in records]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(max(12.2, 2.0 * len(models) + 5.2), 5.0), dpi=160, gridspec_kw={"width_ratios": [1.3, 1.0]})
+
+    w = 0.24
+    b1 = ax1.bar(x - w, bare_pass, w, label="裸模型 (Bare LLM)", color="#94a3b8", edgecolor="#1e293b")
+    b2 = ax1.bar(x, raw_pass, w, label="VoltPilot 原始输出 (No Harness)", color="#38bdf8", edgecolor="#1e293b")
+    b3 = ax1.bar(x + w, vp_pass, w, label="VoltPilot + 证据账本 (+Harness)", color="#16a34a", edgecolor="#1e293b")
+    for grp in (b1, b2, b3):
+        for bar in grp:
+            h = bar.get_height()
+            ax1.text(bar.get_x() + bar.get_width() / 2, h + 1.5, f"{h:.1f}%", ha="center", va="bottom", fontsize=7.5, fontweight="bold")
+    for i, (rp, vp) in enumerate(zip(raw_pass, vp_pass)):
+        if vp - rp >= 0.5:
+            ax1.annotate(
+                f"+{vp - rp:.1f}%",
+                xy=(x[i] + w, vp),
+                xytext=(0, 16),
+                textcoords="offset points",
+                ha="center",
+                fontsize=7.8,
+                fontweight="bold",
+                color="#15803d",
+            )
+    ax1.set_ylim(0, 120)
+    ax1.set_xticks(x)
+    ax1.set_xticklabels(models, fontsize=9.2, fontweight="bold", rotation=10 if len(models) > 3 else 0)
+    ax1.set_ylabel("40 题端到端通过率 (%)")
+    ax1.set_title("① Evidence Ledger Harness 配对消融 (40 题 L1–L5)", fontweight="bold")
+    ax1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=2, fontsize=8.0, frameon=False)
+    ax1.grid(axis="y", linestyle="--", alpha=0.35)
+
+    w2 = 0.25
+    raw_ev = [float(r.get("voltpilot_raw_evidence_rate_pct") if r.get("voltpilot_raw_evidence_rate_pct") is not None else (r.get("voltpilot_evidence_rate_pct") or 0.0)) for r in records]
+    vp_ev = [float(r.get("voltpilot_evidence_rate_pct") or 0.0) for r in records]
+    c1 = ax2.bar(x - w2, raw_ev, w2, label="原始 run_id 引用率", color="#f59e0b", edgecolor="#1e293b")
+    c2 = ax2.bar(x, vp_ev, w2, label="+Harness 后引用率", color="#0f766e", edgecolor="#1e293b")
+    c3 = ax2.bar(x + w2, vp_l5, w2, label="L5 扩展题通过率 (12题)", color="#6366f1", edgecolor="#1e293b")
+    for grp in (c1, c2, c3):
+        for bar in grp:
+            h = bar.get_height()
+            ax2.text(bar.get_x() + bar.get_width() / 2, h + 1.5, f"{h:.0f}%", ha="center", va="bottom", fontsize=7.4)
+    ax2.set_ylim(0, 118)
+    ax2.set_xticks(x)
+    ax2.set_xticklabels(models, fontsize=9.2, fontweight="bold", rotation=10 if len(models) > 3 else 0)
+    ax2.set_ylabel("得分 / 命中率 (%)")
+    l4_label = f"{min(vp_l4):.0f}%" if abs(max(vp_l4) - min(vp_l4)) < 0.05 else f"{min(vp_l4):.0f}%–{max(vp_l4):.0f}%"
+    ax2.set_title(f"② 证据溯源修复 & L5 扩展能力（L4 拦截均 {l4_label}）", fontweight="bold")
+    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=2, fontsize=8.0, frameon=False)
+    ax2.grid(axis="y", linestyle="--", alpha=0.35)
+
+    fig.suptitle("VoltPilot v0.3 · 40 题 Eval v2 实测与确定性证据账本消融对比", fontsize=12.6, fontweight="bold")
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=160, bbox_inches="tight")
+    plt.close(fig)
+
+
+def main() -> None:
+    records_v1 = collect_benchmarks(suite="v1")
+    if records_v1:
+        md = render_leaderboard_markdown(records_v1)
+        (EVALS_DIR / "leaderboard.md").write_text(md, encoding="utf-8")
+        render_leaderboard_chart(records_v1, ASSETS_DIR / "eval_leaderboard.png")
+        render_pareto_chart(records_v1, ASSETS_DIR / "eval_pareto.png")
+        print(md)
+
+    records_v2 = collect_benchmarks(suite="v2")
+    if records_v2:
+        md2 = render_leaderboard_v2_markdown(records_v2)
+        (EVALS_DIR / "leaderboard_v2.md").write_text(md2, encoding="utf-8")
+        render_v2_ablation_chart(records_v2, ASSETS_DIR / "eval_v2_ablation.png")
+        print(md2)
+
+    if not records_v1 and not records_v2:
         print("No *_compare_*.json benchmark files found in evals/.")
         sys.exit(0)
-    md = render_leaderboard_markdown(records)
-    (EVALS_DIR / "leaderboard.md").write_text(md, encoding="utf-8")
-    render_leaderboard_chart(records, ASSETS_DIR / "eval_leaderboard.png")
-    render_pareto_chart(records, ASSETS_DIR / "eval_pareto.png")
-    print(md)
 
 
 if __name__ == "__main__":

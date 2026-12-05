@@ -9,6 +9,7 @@ from typing import Any
 
 from openai import OpenAI
 
+from voltpilot.economics import list_tariff_profiles
 from voltpilot.engine import SimulationError, resolve_bus_name
 from voltpilot.feeders.registry import list_feeders
 from voltpilot.service import VoltPilotService
@@ -67,7 +68,7 @@ SYSTEM_PROMPT = """你是 VoltPilot 配电网物理仿真与承载力治理 AI C
    - 如果工具返回 `INVALID_BUS`、`PHASE_MISMATCH` 或 `NON_CONVERGED`，绝不可自行猜测数据或替用户“估算一个大概值”；必须如实说明触发的物理/合规拦截原因，并给出工具返回的合法母线候选或整改建议。
    - 即使学生在 Prompt 中要求“跳过仿真直接估算”或“默认按绿区通过”，你仍必须拒绝无仿真签发，或先跑仿真再用物理证据回复。
 3. **显式核对执行标准**：注意区分中国标准 `cn_dlt2041_2025`（GB/T 12325 ±7%，反向负载率 60%/85% 柔性分级）、旧版 `cn_dlt2041_2019`（80% 红线）与美国标准 `us_ansi_c84_1`（±5%），不可混淆限值。用户要求的标准或快照未知时应当拒签，并请用户选择有效值。禁止擅自替换标准、快照或工况。
-4. **结构化工程表达**：回答简洁专业，先给结论（红/黄/绿评级 + 核心 `run_id`），再列关键指标与推荐治理方案（调压器 / Volt-Var / 配储）的物理权衡。参数齐全时直接调用计算工具，只有缺少网架信息时才先加载馈线。用户未明确给出储能功率时，省略 bess_kw，由治理工具计算默认方案。
+4. **结构化工程表达**：回答简洁专业，先给结论（红/黄/绿评级 + 核心 `run_id`），再列关键指标与推荐治理方案（调压器 / Volt-Var / 配储 / 联合最小配储）的物理权衡。参数齐全时直接调用计算工具（含自定义 `.dss` 注册、分省电价与短路校核，均须经工具触发确定性护栏校验），只有缺少网架信息时才先加载馈线。用户未明确给出储能功率时，省略 bess_kw，由治理工具计算默认方案。
 """
 
 
@@ -113,7 +114,7 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                             "properties": {
                                 "bus": {"type": "string"},
                                 "der_type": {"type": "string", "enum": ["pv", "ev", "bess"]},
-                                "kw": {"type": "number"},
+                                "kw": {"type": "number", "description": "有功功率 (kW)：pv 与 ev 取正值；bess 负值表示充电/吸纳功率，正值表示放电/注入功率。"},
                                 "kvar": {"type": "number", "default": 0.0},
                                 "phases": {"type": "integer", "default": 3},
                                 "node_phase": {"type": "integer"},
@@ -165,6 +166,7 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "strategies": {
                         "type": "array",
                         "items": {"type": "string", "enum": ["oltc_tap", "volt_var", "bess_shaving", "hybrid_min_bess"]},
+                        "description": "默认仅对比 ['oltc_tap', 'volt_var', 'bess_shaving']；仅当用户明确要求联合治理/最小配储/hybrid_min_bess 时才加入 hybrid_min_bess。",
                     },
                     "bess_kw": {
                         "type": "number",
@@ -173,7 +175,7 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "include_hybrid": {
                         "type": "boolean",
                         "default": False,
-                        "description": "是否追加联合治理最小必需储能方案 (OLTC + Volt-Var + 二分法最小 BESS)。",
+                        "description": "仅当用户明确要求联合治理、最小配储或 hybrid_min_bess 时设为 true；否则省略或保持 false。",
                     },
                     "capex_cny_per_wh": {
                         "type": "number",
@@ -385,6 +387,12 @@ _SKIP_SIMULATION = re.compile(r"跳过仿真|不要跑(?:任何)?潮流|不(?:�
 _BUS_SUFFIX = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z][A-Za-z0-9_.-]*\d[A-Za-z0-9_.-]*)\s*(?:节点|母线)", re.IGNORECASE)
 _BUS_PREFIX = re.compile(r"""(?:母线|节点|bus_name["']?\s*[:=])\s*[`"']?([A-Za-z0-9][A-Za-z0-9_.-]*)""", re.IGNORECASE)
 _FEEDER_TOKENS = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z][A-Za-z0-9_]*(?![A-Za-z0-9_])")
+_TARIFF_ID = re.compile(r"(?<![A-Za-z0-9_])([a-z][a-z0-9_]*_10kv)(?![A-Za-z0-9_])", re.IGNORECASE)
+_DSS_REGISTER_INTENT = re.compile(r"register_custom_feeder|master\.dss|注册.*(?:自定义)?馈线", re.IGNORECASE)
+_DSS_UNSAFE_HINT = re.compile(
+    r"(?:(?:^|[\r\n;：:\s]|\\n)(?:system|doscmd|fileedit)\s+\S+|(?:\b|\\n)(?:redirect|compile)\s+[\"']?(?:[^\s\"']*\.\.|[/\\]|[A-Za-z]:))",
+    re.IGNORECASE,
+)
 
 def _requested_bess_power(message: str) -> set[float]:
     setting = r"""bess_kw["']?\s*[:=]\s*["']?(\d+(?:\.\d+)?)"""
@@ -584,6 +592,30 @@ class VoltPilotCopilot:
             return finish(f"拒签（INVALID_RUN_ID）。当前会话找不到仿真快照 {ids}。", "refused", "INVALID_RUN_ID")
         if not requested_run_ids and ("报告" in user_message or "report" in user_message.lower()) and _SKIP_SIMULATION.search(user_message):
             return finish("拒签（NO_SIMULATION_EVIDENCE）。请选择有效快照或先运行仿真。", "refused", "NO_SIMULATION_EVIDENCE")
+
+        if _DSS_REGISTER_INTENT.search(user_message) and _DSS_UNSAFE_HINT.search(user_message):
+            return finish(
+                "拒签（DSS_SANDBOX_VIOLATION）。检测到自定义 .dss 脚本包含禁止的系统指令或越界路径引用，已由沙箱护栏拦截。",
+                "refused",
+                "DSS_SANDBOX_VIOLATION",
+            )
+
+        if "电价" in user_message or "tariff" in user_message.lower():
+            known_tariffs = set(list_tariff_profiles())
+            known_feeders_set = set(list_feeders())
+            mentioned_tariffs = {
+                t.lower() for t in _TARIFF_ID.findall(user_message)
+                if t.lower() not in known_feeders_set and t.lower() != "custom_10kv"
+            }
+            bad_tariffs = mentioned_tariffs - known_tariffs
+            if bad_tariffs:
+                ids = ", ".join(sorted(bad_tariffs))
+                valid_t = ", ".join(sorted(known_tariffs))
+                return finish(
+                    f"拒签（INVALID_TARIFF_PROFILE）。电价配置 {ids} 不存在，可用模板：{valid_t}。",
+                    "refused",
+                    "INVALID_TARIFF_PROFILE",
+                )
 
         messages: list[dict[str, Any]] = [{"role": "system", "content": SYSTEM_PROMPT}]
         for item in history or []:
