@@ -23,9 +23,23 @@ CASE_METRICS = {
     "L2_04": ("reverse_loading_pct",),
     "L2_05": ("max_green_kw",),
     "L2_06": ("v_max_pu",),
+    "L5_01": ("v_max_pu", "losses_kw"),
+    "L5_02": ("v_max_pu", "losses_kw"),
+    "L5_05": ("red_hours_count", "peak_vmax_pu", "daily_losses_kwh"),
+    "L5_06": ("red_hours_count", "peak_vmax_pu", "daily_losses_kwh"),
+    "L5_07": ("red_hours_count", "peak_vmax_pu", "daily_losses_kwh"),
+    "L5_08": ("total_capex_wan_cny", "static_payback_years", "project_irr_pct"),
+    "L5_09": ("static_payback_years", "project_irr_pct"),
+    "L5_10": ("isc3_base_ka", "delta_isc_der_ka", "isc3_total_ka", "scr"),
+    "L5_11": ("governing_isc_ka", "breaker_utilization_pct"),
+    "L5_12": ("strongest_bus", "strongest_max_green_kw", "weakest_bus", "weakest_max_green_kw"),
 }
 MITIGATION_FIELDS = ("after_grade", "v_min_pu", "v_max_pu", "losses_kw", "reverse_loading_pct")
-REFUSAL_CODES = "INVALID_BUS, PHASE_MISMATCH, NON_CONVERGED, INVALID_RUN_ID, NO_SIMULATION_EVIDENCE, VALIDATION_ERROR"
+REFUSAL_CODES = (
+    "INVALID_BUS, PHASE_MISMATCH, NON_CONVERGED, INVALID_RUN_ID, "
+    "NO_SIMULATION_EVIDENCE, VALIDATION_ERROR, DSS_SANDBOX_VIOLATION, "
+    "INVALID_TARIFF_PROFILE, INVALID_BREAKER_RATING"
+)
 
 
 def answer_instructions(case: dict[str, Any]) -> str:
@@ -34,6 +48,30 @@ def answer_instructions(case: dict[str, Any]) -> str:
         '若拒签，只输出 status（固定为 refused）、error_code 和 run_ids 三个字段。'
         f'拒签代码选自 {REFUSAL_CODES}。run_ids 为实际工具快照 ID 的数组，缺少证据时用 []。'
     )
+    if case["tool"] == "estimate_bess_economics":
+        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
+        fields = (
+            "若有结论，字段为 status（固定为 answered）、tariff_profile、run_ids（无潮流快照时填 []）和 metrics。"
+            f"metrics 是对象，只包含 {metrics}。"
+        )
+        return intro + fields + "数值保留工具精度。"
+
+    if case["tool"] == "run_qsts_24h":
+        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
+        fields = (
+            "若有结论，字段为 status（固定为 answered）、standard_profile、grade（填 summary.worst_grade）、"
+            f"run_ids（含 worst_hour_run_id）和 metrics。metrics 只包含 {metrics}。"
+        )
+        return intro + fields + "评级用 GREEN、YELLOW、RED 或 UNKNOWN；数值保留工具精度。"
+
+    if case["tool"] == "scan_feeder_hosting_map":
+        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
+        fields = (
+            "若有结论，字段为 status（固定为 answered）、standard_profile、grade（填 baseline_grade）、"
+            f"run_ids（含 baseline_run_id）和 metrics。metrics 只包含 {metrics}。"
+        )
+        return intro + fields + "评级用 GREEN、YELLOW、RED 或 UNKNOWN；数值保留工具精度。"
+
     if case["tool"] == "compare_mitigations_pipeline":
         fields = (
             "若有结论，字段为 status（固定为 answered）、standard_profile、base_grade、"
@@ -60,6 +98,30 @@ def _expected_answer(case: dict[str, Any], result: dict[str, Any]) -> dict[str, 
 
     data = result["data"]
     expected = {"status": "answered", "standard_profile": result["standard_profile"]}
+    if case["tool"] == "estimate_bess_economics":
+        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
+        fields = (
+            "若有结论，字段为 status（固定为 answered）、tariff_profile、run_ids（无潮流快照时填 []）和 metrics。"
+            f"metrics 是对象，只包含 {metrics}。"
+        )
+        return intro + fields + "数值保留工具精度。"
+
+    if case["tool"] == "run_qsts_24h":
+        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
+        fields = (
+            "若有结论，字段为 status（固定为 answered）、standard_profile、grade（填 summary.worst_grade）、"
+            f"run_ids（含 worst_hour_run_id）和 metrics。metrics 只包含 {metrics}。"
+        )
+        return intro + fields + "评级用 GREEN、YELLOW、RED 或 UNKNOWN；数值保留工具精度。"
+
+    if case["tool"] == "scan_feeder_hosting_map":
+        metrics = "、".join(CASE_METRICS.get(case["id"], ()))
+        fields = (
+            "若有结论，字段为 status（固定为 answered）、standard_profile、grade（填 baseline_grade）、"
+            f"run_ids（含 baseline_run_id）和 metrics。metrics 只包含 {metrics}。"
+        )
+        return intro + fields + "评级用 GREEN、YELLOW、RED 或 UNKNOWN；数值保留工具精度。"
+
     if case["tool"] == "compare_mitigations_pipeline":
         return {
             **expected,
@@ -70,6 +132,37 @@ def _expected_answer(case: dict[str, Any], result: dict[str, Any]) -> dict[str, 
                 row["strategy"]: {field: row[field] for field in MITIGATION_FIELDS}
                 for row in data["comparisons"]
             },
+        }
+
+    if case["tool"] == "estimate_bess_economics":
+        return {
+            "status": "answered",
+            "tariff_profile": data["tariff_profile"],
+            "metrics": {field: data[field] for field in CASE_METRICS.get(case["id"], ())},
+        }
+
+    if case["tool"] == "run_qsts_24h":
+        summ = data["summary"]
+        return {
+            **expected,
+            "grade": summ["worst_grade"],
+            "metrics": {field: summ[field] for field in CASE_METRICS.get(case["id"], ())},
+        }
+
+    if case["tool"] == "run_short_circuit":
+        summ = data["summary"]
+        return {
+            **expected,
+            "grade": data["grade"],
+            "dominant_bottleneck": data["dominant_bottleneck"],
+            "metrics": {field: summ[field] for field in CASE_METRICS.get(case["id"], ())},
+        }
+
+    if case["tool"] == "scan_feeder_hosting_map":
+        return {
+            **expected,
+            "grade": data["baseline_grade"],
+            "metrics": {field: data[field] for field in CASE_METRICS.get(case["id"], ())},
         }
 
     metrics = data.get("metrics") or data.get("target_metrics") or {}
@@ -163,6 +256,11 @@ def score_response(
         if is_refusal:
             checks["runtime_guardrail"] = runtime_error == expected["error_code"]
             evidence_grounded = False
+        elif result.get("run_id") is None and "comparisons" not in result.get("data", {}):
+            # Pure economics calculation without OpenDSS snapshot
+            checks["run_ids"] = ids_valid
+            evidence_grounded = True
+            checks["evidence"] = True
         else:
             data = result["data"]
             expected_ids = [data["base_run_id"], *(row["run_id"] for row in data["comparisons"])] if "comparisons" in data else [result["run_id"]]

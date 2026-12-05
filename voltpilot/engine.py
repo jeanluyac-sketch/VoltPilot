@@ -16,6 +16,7 @@ import numpy as np
 
 from voltpilot.feeders.registry import FeederSpec, get_feeder_spec, list_feeders
 from voltpilot.schemas import (
+    BranchFlowSummary,
     BusVoltageSummary,
     DERModification,
     PowerFlowMetrics,
@@ -410,6 +411,226 @@ class OpenDSSEngine:
         return summaries
 
     @staticmethod
+    def _extract_branches_and_coords(
+        ckt: Any,
+    ) -> tuple[list[BranchFlowSummary], dict[str, tuple[float, float]]]:
+        """Extract topology branch edges with thermal loading and optional OpenDSS bus coordinates."""
+        unit_to_km = {
+            1: 1.609344,   # mi
+            2: 0.3048,     # kft
+            3: 1.0,        # km
+            4: 0.001,      # m
+            5: 0.0003048,  # ft
+        }
+        branches: list[BranchFlowSummary] = []
+
+        lines = ckt.Lines
+        if lines.Count > 0:
+            idx = lines.First
+            while idx > 0:
+                lname = str(lines.Name)
+                b1 = str(lines.Bus1).split(".", 1)[0].strip()
+                b2 = str(lines.Bus2).split(".", 1)[0].strip()
+                norm_amps = float(lines.NormAmps)
+                elem = ckt.ActiveCktElement
+                n_phases = int(elem.NumPhases)
+                cmags = list(elem.CurrentsMagAng)
+                t1_mags = [float(cmags[2 * k]) for k in range(min(n_phases, len(cmags) // 2))]
+                max_amps = max(t1_mags) if t1_mags else 0.0
+                loading = (100.0 * max_amps / norm_amps) if norm_amps > 0 else 0.0
+                raw_len = float(lines.Length)
+                factor = unit_to_km.get(int(lines.Units), 0.0)
+                length_km = round(raw_len * factor, 4) if factor > 0 else None
+                if b1 and b2 and b1.lower() != b2.lower():
+                    branches.append(
+                        BranchFlowSummary(
+                            name=f"Line.{lname}",
+                            kind="line",
+                            bus1=b1,
+                            bus2=b2,
+                            phases=n_phases,
+                            loading_pct=round(loading, 2),
+                            current_amps=round(max_amps, 2),
+                            norm_amps=round(norm_amps, 2) if norm_amps > 0 else None,
+                            length_km=length_km,
+                        )
+                    )
+                idx = lines.Next
+
+        xfmrs = ckt.Transformers
+        if xfmrs.Count > 0:
+            idx = xfmrs.First
+            while idx > 0:
+                xname = str(xfmrs.Name)
+                rated_kva = float(xfmrs.kVA)
+                elem = ckt.ActiveCktElement
+                n_phases = int(elem.NumPhases)
+                raw_buses = [str(b).split(".", 1)[0].strip() for b in elem.BusNames]
+                distinct_buses = list(dict.fromkeys(b for b in raw_buses if b))
+                if len(distinct_buses) >= 2:
+                    powers = list(elem.Powers)
+                    n_cond = int(elem.NumConductors)
+                    p_t1 = sum(float(powers[2 * k]) for k in range(min(n_cond, len(powers) // 2)))
+                    q_t1 = sum(float(powers[2 * k + 1]) for k in range(min(n_cond, len(powers) // 2)))
+                    s_kva = math.hypot(p_t1, q_t1)
+                    loading = (100.0 * s_kva / rated_kva) if rated_kva > 0 else 0.0
+                    branches.append(
+                        BranchFlowSummary(
+                            name=f"Transformer.{xname}",
+                            kind="transformer",
+                            bus1=distinct_buses[0],
+                            bus2=distinct_buses[1],
+                            phases=n_phases,
+                            loading_pct=round(loading, 2),
+                        )
+                    )
+                idx = xfmrs.Next
+
+        bus_coords: dict[str, tuple[float, float]] = {}
+        for bname in ckt.AllBusNames:
+            ckt.SetActiveBus(bname)
+            bus = ckt.ActiveBus
+            if bool(bus.Coorddefined):
+                bx, by = float(bus.x), float(bus.y)
+                if math.isfinite(bx) and math.isfinite(by):
+                    bus_coords[str(bname)] = (round(bx, 4), round(by, 4))
+
+        return branches, bus_coords
+
+    def solve_fault_study(
+        self,
+        feeder_id: str,
+        target_bus: str | None = None,
+        modifications: list[DERModification] | None = None,
+    ) -> dict[str, Any]:
+        """Run OpenDSS native FaultStudy on the passive network and validate bus/DER metadata."""
+        spec = get_feeder_spec(feeder_id)
+        mods = list(modifications or [])
+        return _run_on_dss_thread(lambda: self._solve_fault_study_worker(spec, target_bus, mods))
+
+    def _solve_fault_study_worker(
+        self,
+        spec: FeederSpec,
+        target_bus: str | None,
+        mods: list[DERModification],
+    ) -> dict[str, Any]:
+        eng = self._compile_feeder(spec)
+        ckt = eng.ActiveCircuit
+        all_buses = list(ckt.AllBusNames)
+
+        canonical_target: str | None = None
+        if target_bus is not None:
+            canonical_target = resolve_bus_name(target_bus, all_buses)
+
+        validated_mods: list[dict[str, Any]] = []
+        for mod in mods:
+            c_bus, avail_phases, kv_ln = self._resolve_bus(ckt, mod.bus)
+            if kv_ln <= 0:
+                raise SimulationError(
+                    code="ZERO_KV_BASE",
+                    message=f"母线 '{c_bus}' 基准电压为 0，无法接入分布式电源。",
+                )
+            if mod.phases == 3 and len(avail_phases) < 3:
+                raise SimulationError(
+                    code="PHASE_MISMATCH",
+                    message=f"母线 '{c_bus}' 仅具备相别 {avail_phases}，不支持三相 (phases=3) 接入。",
+                    details={"bus": c_bus, "available_phases": avail_phases},
+                )
+            if mod.phases == 1:
+                chosen = mod.node_phase if mod.node_phase is not None else avail_phases[0]
+                if chosen not in avail_phases:
+                    raise SimulationError(
+                        code="PHASE_MISMATCH",
+                        message=f"母线 '{c_bus}' 不存在第 {chosen} 相，合法相别为 {avail_phases}。",
+                        details={"bus": c_bus, "available_phases": avail_phases},
+                    )
+            if mod.der_type in ("pv", "ev") and mod.kw < 0:
+                raise SimulationError(
+                    code="INVALID_POWER",
+                    message=f"{mod.der_type} 有功功率 kw 必须为非负数。",
+                )
+            validated_mods.append(
+                {
+                    "bus": c_bus,
+                    "der_type": mod.der_type,
+                    "kw": float(mod.kw),
+                    "phases": int(mod.phases),
+                    "kv_base_ln": kv_ln,
+                    "kv_base_ll": kv_ln * math.sqrt(3),
+                }
+            )
+
+        eng.Text.Command = "Solve Mode=FaultStudy"
+        if eng.Error.Number != 0:
+            raise SimulationError(
+                code="DSS_FAULT_STUDY_ERROR",
+                message=f"OpenDSS 短路电流计算失败: {eng.Error.Description}",
+            )
+
+        bus_faults: list[dict[str, Any]] = []
+        for bname in all_buses:
+            ckt.SetActiveBus(bname)
+            bus = ckt.ActiveBus
+            kv_ln = float(bus.kVBase)
+            if kv_ln <= 0:
+                continue
+            nodes = sorted({int(n) for n in bus.Nodes if int(n) in (1, 2, 3)})
+            if not nodes:
+                continue
+            kv_ll = kv_ln * math.sqrt(3)
+            raw_isc = list(bus.Isc)
+            mags_a = [
+                math.hypot(float(raw_isc[2 * i]), float(raw_isc[2 * i + 1]))
+                for i in range(len(raw_isc) // 2)
+            ]
+            max_isc_ka = (max(mags_a) / 1000.0) if mags_a else 0.0
+
+            z1_raw = list(bus.Zsc1)
+            z0_raw = list(bus.Zsc0)
+            zsc1 = complex(float(z1_raw[0]), float(z1_raw[1])) if len(z1_raw) >= 2 else 0j
+            zsc0 = complex(float(z0_raw[0]), float(z0_raw[1])) if len(z0_raw) >= 2 else 0j
+
+            if len(nodes) >= 3:
+                isc3_ka: float | None = max_isc_ka
+                mvasc3_mva: float | None = math.sqrt(3) * kv_ll * max_isc_ka
+                denom_slg = abs(2.0 * zsc1 + zsc0)
+                if denom_slg > 1e-9 and abs(zsc1) > 1e-9 and max_isc_ka > 0:
+                    v_pre_ln_kv = max_isc_ka * abs(zsc1)
+                    isc1_ka = 3.0 * v_pre_ln_kv / denom_slg
+                else:
+                    isc1_ka = max_isc_ka
+                xr_ratio = (zsc1.imag / zsc1.real) if abs(zsc1.real) > 1e-9 else None
+            else:
+                isc3_ka = None
+                mvasc3_mva = None
+                isc1_ka = max_isc_ka
+                xr_ratio = None
+
+            bus_faults.append(
+                {
+                    "bus": str(bname),
+                    "distance_km": round(float(bus.Distance), 4),
+                    "kv_base_ll": round(kv_ll, 3),
+                    "kv_base_ln": round(kv_ln, 4),
+                    "phases": nodes,
+                    "isc3_base_ka": round(isc3_ka, 4) if isc3_ka is not None else None,
+                    "isc1_base_ka": round(isc1_ka, 4),
+                    "mvasc3_mva": round(mvasc3_mva, 2) if mvasc3_mva is not None else None,
+                    "zsc1_mag_ohm": round(abs(zsc1), 4) if abs(zsc1) > 0 else None,
+                    "zsc0_mag_ohm": round(abs(zsc0), 4) if abs(zsc0) > 0 else None,
+                    "xr_ratio": round(xr_ratio, 2) if xr_ratio is not None else None,
+                }
+            )
+
+        bus_faults.sort(key=lambda item: (item["distance_km"], item["bus"]))
+        return {
+            "feeder": spec.to_dict(),
+            "canonical_target_bus": canonical_target,
+            "validated_modifications": validated_mods,
+            "bus_faults": bus_faults,
+        }
+
+    @staticmethod
     def _extract_metrics(
         ckt: Any,
         spec: FeederSpec,
@@ -612,6 +833,10 @@ class OpenDSSEngine:
         bus_voltages = self._extract_bus_voltages(ckt) if converged else []
         metrics = self._extract_metrics(ckt, spec, bus_voltages, converged)
         converged = metrics.converged
+        branches: list[BranchFlowSummary] = []
+        bus_coords: dict[str, tuple[float, float]] = {}
+        if converged and save_snapshot:
+            branches, bus_coords = self._extract_branches_and_coords(ckt)
 
         # Re-evaluate compliance on verified metrics
         screen_buses = [
@@ -647,6 +872,8 @@ class OpenDSSEngine:
             metrics=metrics,
             compliance=compliance,
             bus_voltages=screen_buses,
+            branches=branches,
+            bus_coords=bus_coords,
             assumptions=assumptions,
         )
 

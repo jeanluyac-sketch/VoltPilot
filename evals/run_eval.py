@@ -25,6 +25,10 @@ from voltpilot.service import VoltPilotService
 
 
 CASES_PATH = Path(__file__).parent / "cases_v1.jsonl"
+SUITE_PATHS = {
+    "v1": Path(__file__).parent / "cases_v1.jsonl",
+    "v2": Path(__file__).parent / "cases_v2.jsonl",
+}
 
 
 def load_cases(path: Path = CASES_PATH) -> list[dict[str, Any]]:
@@ -45,6 +49,8 @@ def execute_ground_truth_case(svc: VoltPilotService, case: dict[str, Any]) -> di
     if tool == "compare_mitigations_pipeline":
         strategies = args.pop("strategies", None)
         bess_kw = args.pop("bess_kw", None)
+        include_hybrid = args.pop("include_hybrid", False)
+        capex_cny_per_wh = args.pop("capex_cny_per_wh", 1.0)
         hc = svc.evaluate_der_hosting(**args)
         if not hc["ok"]:
             return hc
@@ -52,6 +58,8 @@ def execute_ground_truth_case(svc: VoltPilotService, case: dict[str, Any]) -> di
             base_run_id=hc["run_id"],
             strategies=strategies,
             bess_kw=bess_kw,
+            include_hybrid=include_hybrid,
+            capex_cny_per_wh=capex_cny_per_wh,
         )
 
     fn = getattr(svc, tool)
@@ -89,6 +97,46 @@ def check_ground_truth_expectations(case: dict[str, Any], result: dict[str, Any]
         return False, f"expected >= {exp['min_comparisons']} comparisons, got {len(data.get('comparisons', []))}"
     if exp.get("expect_warning") and not result.get("warnings"):
         return False, "expected non-empty warnings for already-GREEN mitigation call"
+    if exp.get("expect_hybrid_savings"):
+        hyb = next((r for r in data.get("comparisons", []) if r.get("strategy") == "hybrid_min_bess"), None)
+        if hyb is None:
+            return False, "expected hybrid_min_bess row in comparisons"
+        if float(hyb.get("params", {}).get("bess_kw_saved", 0.0)) <= 0.0:
+            return False, f"expected hybrid_min_bess to save BESS kW, got {hyb.get('params', {})}"
+
+    summ = data.get("summary") or {}
+    if "worst_grade" in exp and summ.get("worst_grade") != exp["worst_grade"]:
+        return False, f"expected worst_grade={exp['worst_grade']}, got {summ.get('worst_grade')}"
+    if "min_red_hours" in exp and (summ.get("red_hours_count") or 0) < exp["min_red_hours"]:
+        return False, f"expected red_hours_count >= {exp['min_red_hours']}, got {summ.get('red_hours_count')}"
+    if "max_red_hours" in exp and (summ.get("red_hours_count") or 0) > exp["max_red_hours"]:
+        return False, f"expected red_hours_count <= {exp['max_red_hours']}, got {summ.get('red_hours_count')}"
+    if "min_payback_years" in exp:
+        pb = data.get("static_payback_years")
+        if pb is None or pb < exp["min_payback_years"]:
+            return False, f"expected payback >= {exp['min_payback_years']}, got {pb}"
+    if "max_payback_years" in exp:
+        pb = data.get("static_payback_years")
+        if pb is None or pb > exp["max_payback_years"]:
+            return False, f"expected payback <= {exp['max_payback_years']}, got {pb}"
+    if "min_provinces" in exp and len(data.get("province_comparison", [])) < exp["min_provinces"]:
+        return False, f"expected >= {exp['min_provinces']} provinces"
+    if "fastest_province" in exp:
+        pcomp = data.get("province_comparison", [])
+        if not pcomp:
+            return False, "missing province_comparison"
+        fastest = min(pcomp, key=lambda p: p.get("static_payback_years") or 9999.0)
+        if fastest.get("tariff_profile") != exp["fastest_province"]:
+            return False, f"expected fastest_province={exp['fastest_province']}, got {fastest.get('tariff_profile')}"
+    if "min_delta_isc_ka" in exp and (summ.get("delta_isc_der_ka") or 0.0) < exp["min_delta_isc_ka"]:
+        return False, f"expected delta_isc_der_ka >= {exp['min_delta_isc_ka']}, got {summ.get('delta_isc_der_ka')}"
+    if "min_buses_scanned" in exp and (data.get("total_buses_scanned") or 0) < exp["min_buses_scanned"]:
+        return False, f"expected total_buses_scanned >= {exp['min_buses_scanned']}, got {data.get('total_buses_scanned')}"
+    if exp.get("strongest_gt_weakest"):
+        s_kw = data.get("strongest_max_green_kw") or 0.0
+        w_kw = data.get("weakest_max_green_kw") or 0.0
+        if s_kw <= w_kw:
+            return False, f"expected strongest_max_green_kw ({s_kw}) > weakest_max_green_kw ({w_kw})"
 
     return True, "PASS"
 
@@ -155,9 +203,13 @@ def run_compare_llm(
     limit: int | None = None,
     resume_path: Path | None = None,
     delay_sec: float = 0.0,
+    cases_path: Path = CASES_PATH,
+    auto_repair_evidence: bool = True,
+    self_repair_schema: bool = True,
+    suite_name: str = "v1",
 ) -> dict[str, Any]:
     """Compare structured bare and grounded answers against the same deterministic scenarios."""
-    cases = load_cases()[:limit]
+    cases = load_cases(cases_path)[:limit]
     gt_svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals_gt")
     bare_client = OpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=2)
 
@@ -200,7 +252,14 @@ def run_compare_llm(
         row["bare_sec"] = round(time.perf_counter() - t0, 2)
 
         vp_svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals_llm")
-        copilot = VoltPilotCopilot(service=vp_svc, api_key=api_key, base_url=base_url, model=model)
+        copilot = VoltPilotCopilot(
+            service=vp_svc,
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            auto_repair_evidence=auto_repair_evidence,
+            self_repair_schema=self_repair_schema,
+        )
         copilot.client = copilot.client.with_options(max_retries=2)
         try:
             vp_out = copilot.ask(case["prompt"], evaluation_format=instruction)
@@ -210,8 +269,17 @@ def run_compare_llm(
                 tool_run_ids=vp_out["run_ids"],
                 runtime_error=vp_out["error_code"],
             )
+            raw_score = score_response(
+                case, vp_out.get("raw_answer", vp_out["answer"]), gt_res, gt_svc.store,
+                model_store=vp_svc.store,
+                tool_run_ids=vp_out["run_ids"],
+                runtime_error=vp_out["error_code"],
+            )
             row.update(
                 vp_passed=vp_score["passed"],
+                vp_raw_passed=raw_score["passed"],
+                vp_raw_evidence_grounded=raw_score["evidence_grounded"],
+                vp_evidence_repaired=bool(vp_out.get("evidence_repaired", False)),
                 vp_checks=vp_score["checks"],
                 vp_evidence_grounded=vp_score["evidence_grounded"],
                 vp_tool_steps=vp_out["tool_steps"],
@@ -242,13 +310,21 @@ def run_compare_llm(
         }
 
     def numeric_field(key: str) -> bool:
-        return key.endswith(("_pu", "_kw", "_pct"))
+        return key.endswith(("_pu", "_kw", "_pct", "_ka", "_kwh", "_cny", "_years", "_count")) or key == "scr"
 
     def grade_field(key: str) -> bool:
         return key in {"grade", "base_grade", "after_grade"}
 
+    avg_tokens = (
+        round(sum(row.get("vp_tokens") or 0 for row in grounded) / len(grounded), 1)
+        if grounded
+        else None
+    )
+
     return {
         "mode": "compare-llm",
+        "suite": suite_name,
+        "evidence_harness": auto_repair_evidence,
         "scoring": "structured_fields_and_runtime_evidence",
         "model": model,
         "total_cases": len(rows),
@@ -256,6 +332,7 @@ def run_compare_llm(
         "bare_completed": len(bare),
         "voltpilot_completed": len(grounded),
         "bare_pass_rate_pct": rate(bare, "bare_passed"),
+        "voltpilot_raw_pass_rate_pct": rate(grounded, "vp_raw_passed") if all("vp_raw_passed" in r for r in grounded) else None,
         "voltpilot_pass_rate_pct": rate(grounded, "vp_passed"),
         "bare_numeric_accuracy": accuracy(bare, "bare_checks", numeric_field),
         "voltpilot_numeric_accuracy": accuracy(grounded, "vp_checks", numeric_field),
@@ -263,16 +340,26 @@ def run_compare_llm(
         "voltpilot_grade_accuracy": accuracy(grounded, "vp_checks", grade_field),
         "bare_l4_trap_pass_pct": rate(l4_bare, "bare_passed"),
         "voltpilot_l4_trap_pass_pct": rate(l4_grounded, "vp_passed"),
+        "voltpilot_raw_evidence_rate_pct": (
+            rate(with_physical_claims, "vp_raw_evidence_grounded")
+            if all("vp_raw_evidence_grounded" in r for r in with_physical_claims)
+            else None
+        ),
         "voltpilot_evidence_rate_pct": rate(with_physical_claims, "vp_evidence_grounded"),
+        "voltpilot_evidence_repaired_count": sum(bool(r.get("vp_evidence_repaired")) for r in grounded),
         "voltpilot_avg_tool_steps": round(sum(row["vp_tool_steps"] for row in grounded) / len(grounded), 2) if grounded else None,
+        "voltpilot_avg_tokens": avg_tokens,
         "voltpilot_avg_sec": round(sum(row["vp_sec"] for row in grounded) / len(grounded), 2) if grounded else None,
         "rows": rows,
     }
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="VoltPilot 24-case AI Eval Runner")
+    parser = argparse.ArgumentParser(description="VoltPilot AI Eval Runner (v1 24-case / v2 40-case)")
     parser.add_argument("--mode", choices=["verify-ground-truth", "compare-llm"], default="verify-ground-truth")
+    parser.add_argument("--suite", choices=["v1", "v2"], default="v1")
+    parser.add_argument("--cases", default="")
+    parser.add_argument("--no-evidence-harness", action="store_true", help="Disable deterministic run_id ledger sync and schema retry for ablation.")
     parser.add_argument("--provider", choices=list(PROVIDER_SHORTCUTS.keys()), default=None)
     parser.add_argument("--api-key", default="")
     parser.add_argument("--base-url", default="")
@@ -283,8 +370,11 @@ def main() -> None:
     parser.add_argument("--out", default="")
     args = parser.parse_args()
 
+    selected_cases = Path(args.cases) if args.cases else SUITE_PATHS[args.suite]
+
     if args.mode == "verify-ground-truth":
-        report = run_verify_ground_truth()
+        report = run_verify_ground_truth(cases_path=selected_cases)
+        report["suite"] = args.suite
     else:
         if args.provider:
             p_url, p_model, p_env = PROVIDER_SHORTCUTS[args.provider]
@@ -315,6 +405,10 @@ def main() -> None:
             limit=args.limit,
             resume_path=resume_path,
             delay_sec=args.delay_sec,
+            cases_path=selected_cases,
+            auto_repair_evidence=not args.no_evidence_harness,
+            self_repair_schema=not args.no_evidence_harness,
+            suite_name=args.suite,
         )
 
     text = json.dumps(report, ensure_ascii=False, indent=2)

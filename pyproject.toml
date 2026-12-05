@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "voltpilot"
-version = "0.2.0"
+version = "0.3.0"
 description = "Physics-Grounded AI Copilot & MCP Workbench for Distribution Grid DER Hosting Capacity & Voltage Governance"
 readme = "README.md"
 license = { text = "MIT" }
@@ -29,6 +29,7 @@ dependencies = [
   "numpy>=1.26.0",
   "pandas>=2.2.0",
   "matplotlib>=3.8.0",
+  "plotly>=5.20.0",
   "streamlit>=1.38.0",
   "openai>=1.50.0",
 ]

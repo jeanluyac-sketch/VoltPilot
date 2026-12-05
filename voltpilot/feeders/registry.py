@@ -21,6 +21,10 @@ _REDIRECT_CMD = re.compile(r"^\s*(?:redirect|compile)\s+(.+?)\s*$", re.IGNORECAS
 _MAX_DSS_BYTES = 2 * 1024 * 1024  # 2 MB per file
 
 
+class DSSSandboxError(ValueError):
+    """Raised when an uploaded `.dss` script violates sandbox security rules."""
+
+
 @dataclass(frozen=True)
 class FeederSpec:
     id: str
@@ -120,7 +124,7 @@ def validate_dss_script(content: str, filename: str = "master.dss") -> None:
     """Sandbox validator blocking unsafe OpenDSS shell/file-escape directives in uploaded scripts."""
     raw_bytes = content.encode("utf-8", errors="ignore")
     if len(raw_bytes) > _MAX_DSS_BYTES:
-        raise ValueError(f"DSS 文件 '{filename}' 超过 2 MB 安全上限。")
+        raise DSSSandboxError(f"DSS 文件 '{filename}' 超过 2 MB 安全上限。")
 
     for line_no, raw_line in enumerate(content.splitlines(), start=1):
         # Strip inline OpenDSS comments (! or //)
@@ -128,7 +132,7 @@ def validate_dss_script(content: str, filename: str = "master.dss") -> None:
         if not line:
             continue
         if _FORBIDDEN_DSS_CMD.match(line):
-            raise ValueError(
+            raise DSSSandboxError(
                 f"安全护栏拦截：文件 '{filename}' 第 {line_no} 行包含禁止的 OpenDSS 系统/文件指令（{line[:40]}）。"
             )
         m = _REDIRECT_CMD.match(line)
@@ -141,7 +145,7 @@ def validate_dss_script(content: str, filename: str = "master.dss") -> None:
                 or target.startswith(("/", "\\"))
                 or re.match(r"^[A-Za-z]:", target)
             ):
-                raise ValueError(
+                raise DSSSandboxError(
                     f"安全护栏拦截：文件 '{filename}' 第 {line_no} 行包含越界路径引用 '{target}'，仅允许同目录相对文件名。"
                 )
 
@@ -173,7 +177,7 @@ def register_custom_feeder(
     for fname, fcontent in (extra_files or {}).items():
         safe_name = Path(fname).name
         if safe_name != fname or ".." in fname:
-            raise ValueError(f"附属文件名 '{fname}' 非法，仅允许纯文件名。")
+            raise DSSSandboxError(f"附属文件名 '{fname}' 非法，仅允许纯文件名。")
         validate_dss_script(fcontent, safe_name)
         cleaned_extras[safe_name] = fcontent
 

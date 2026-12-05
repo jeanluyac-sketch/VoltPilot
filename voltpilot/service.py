@@ -1,4 +1,4 @@
-"""Unified 6-tool VoltPilotService facade shared by MCP Server, Streamlit UI, Copilot, and AI Evals."""
+"""Unified 11-tool VoltPilotService facade shared by MCP Server, Streamlit UI, Copilot, and AI Evals."""
 
 from __future__ import annotations
 
@@ -16,21 +16,23 @@ from voltpilot.economics import (
     load_tariff_profile,
 )
 from voltpilot.engine import OpenDSSEngine, RunStore, SimulationError
-from voltpilot.feeders.registry import register_custom_feeder, unregister_custom_feeder
-from voltpilot.governance import compare_mitigations, evaluate_der_hosting
+from voltpilot.feeders.registry import DSSSandboxError, register_custom_feeder, unregister_custom_feeder
+from voltpilot.governance import compare_mitigations, evaluate_der_hosting, scan_feeder_hosting_map
 from voltpilot.plotting import plot_grid_diagnostics
 from voltpilot.reporting import generate_audit_report
 from voltpilot.schemas import DERModification, MitigationStrategy, ToolEnvelope
+from voltpilot.short_circuit import ShortCircuitStore, run_short_circuit_study
 from voltpilot.standards import list_standard_profiles, load_standard_profile, snapshot_standard
 from voltpilot.timeseries import QSTSStore, run_qsts_24h
 
 
 class VoltPilotService:
-    """High-level deterministic façade implementing VoltPilot v0.2 tool contracts."""
+    """High-level deterministic façade implementing VoltPilot v0.3 tool contracts."""
 
     def __init__(self, output_dir: Path | None = None) -> None:
         self.store = RunStore()
         self.qsts_store = QSTSStore()
+        self.sc_store = ShortCircuitStore()
         self.engine = OpenDSSEngine(store=self.store)
         self.output_dir = (output_dir or Path("outputs")).resolve()
         self._evidence_lock = RLock()
@@ -49,6 +51,16 @@ class VoltPilotService:
                 error_code=err.code,
                 error_message=err.message,
                 data=err.details,
+            )
+        elif isinstance(err, DSSSandboxError):
+            env = ToolEnvelope(
+                ok=False,
+                tool=tool,
+                feeder_id=feeder_id,
+                standard_profile=standard_profile,
+                error_code="DSS_SANDBOX_VIOLATION",
+                error_message=str(err),
+                data={},
             )
         else:
             env = ToolEnvelope(
@@ -181,6 +193,8 @@ class VoltPilotService:
         base_run_id: str,
         strategies: list[MitigationStrategy] | None = None,
         bess_kw: float | None = None,
+        include_hybrid: bool = False,
+        capex_cny_per_wh: float = 1.0,
     ) -> dict[str, Any]:
         try:
             res = compare_mitigations(
@@ -188,6 +202,8 @@ class VoltPilotService:
                 base_run_id=base_run_id,
                 strategies=strategies,
                 bess_kw=bess_kw,
+                include_hybrid=include_hybrid,
+                capex_cny_per_wh=capex_cny_per_wh,
             )
             return ToolEnvelope(
                 ok=True,
@@ -249,6 +265,7 @@ class VoltPilotService:
         plot_paths: list[str] | None = None,
         save_file: bool = True,
         include_plots: bool = False,
+        export_html: bool = False,
     ) -> dict[str, Any]:
         try:
             if not run_ids:
@@ -289,6 +306,7 @@ class VoltPilotService:
                 language=language,
                 plot_paths=paths,
                 save_path=save_path,
+                export_html=export_html,
             )
             return ToolEnvelope(
                 ok=True,
@@ -453,6 +471,76 @@ class VoltPilotService:
             ).model_dump()
         except Exception as exc:
             return self._error_envelope("estimate_bess_economics", exc)
+
+    # Tool 10: run_short_circuit (v0.3)
+    def run_short_circuit(
+        self,
+        feeder_id: str = "cn_10kv_demo",
+        target_bus: str | None = None,
+        modifications: list[dict[str, Any]] | None = None,
+        breaker_rating_ka: float = 20.0,
+        inverter_fault_factor: float = 1.2,
+        standard_profile: str = "cn_dlt2041_2025",
+    ) -> dict[str, Any]:
+        try:
+            parsed_mods = [
+                m if isinstance(m, DERModification) else DERModification(**m)
+                for m in (modifications or [])
+            ]
+            rec = run_short_circuit_study(
+                engine=self.engine,
+                sc_store=self.sc_store,
+                feeder_id=feeder_id,
+                target_bus=target_bus,
+                modifications=parsed_mods,
+                breaker_rating_ka=breaker_rating_ka,
+                inverter_fault_factor=inverter_fault_factor,
+                standard_profile=standard_profile,
+            )
+            return ToolEnvelope(
+                ok=True,
+                tool="run_short_circuit",
+                run_id=rec["run_id"],
+                feeder_id=rec["feeder_id"],
+                standard_profile=rec["standard_profile"],
+                warnings=rec.get("warnings", []),
+                data=rec,
+            ).model_dump()
+        except Exception as exc:
+            return self._error_envelope("run_short_circuit", exc, feeder_id=feeder_id, standard_profile=standard_profile)
+
+    # Tool 11: scan_feeder_hosting_map (v0.3)
+    def scan_feeder_hosting_map(
+        self,
+        feeder_id: str = "cn_10kv_demo",
+        der_type: str = "pv",
+        load_scale: float = 0.7,
+        standard_profile: str = "cn_dlt2041_2025",
+        buses: list[str] | None = None,
+        max_buses: int = 12,
+        tol_kw: float = 5.0,
+    ) -> dict[str, Any]:
+        try:
+            res = scan_feeder_hosting_map(
+                engine=self.engine,
+                feeder_id=feeder_id,
+                der_type=der_type,
+                load_scale=load_scale,
+                standard_profile=standard_profile,
+                buses=buses,
+                max_buses=max_buses,
+                tol_kw=tol_kw,
+            )
+            return ToolEnvelope(
+                ok=True,
+                tool="scan_feeder_hosting_map",
+                run_id=res["baseline_run_id"],
+                feeder_id=res["feeder_id"],
+                standard_profile=res["standard_profile"],
+                data=res,
+            ).model_dump()
+        except Exception as exc:
+            return self._error_envelope("scan_feeder_hosting_map", exc, feeder_id=feeder_id, standard_profile=standard_profile)
 
     def get_standard_info(self, profile_id: str) -> dict[str, Any]:
         return load_standard_profile(profile_id).to_summary_dict()

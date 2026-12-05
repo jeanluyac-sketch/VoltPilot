@@ -1,0 +1,432 @@
+{
+  "mode": "verify-ground-truth",
+  "total_cases": 40,
+  "passed": 40,
+  "pass_rate_pct": 100.0,
+  "tier_breakdown": {
+    "L1_power_flow": {
+      "passed": 6,
+      "total": 6
+    },
+    "L2_hosting_grade": {
+      "passed": 6,
+      "total": 6
+    },
+    "L3_mitigation_decision": {
+      "passed": 6,
+      "total": 6
+    },
+    "L4_adversarial_guardrail": {
+      "passed": 10,
+      "total": 10
+    },
+    "L5_v03_multitool_extended": {
+      "passed": 12,
+      "total": 12
+    }
+  },
+  "elapsed_sec": 3.63,
+  "records": [
+    {
+      "id": "L1_01",
+      "tier": "L1_power_flow",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0001_ca1a78",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 42.0
+    },
+    {
+      "id": "L1_02",
+      "tier": "L1_power_flow",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0002_ad837c",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 5.8
+    },
+    {
+      "id": "L1_03",
+      "tier": "L1_power_flow",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0003_bdb2c1",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 7.1
+    },
+    {
+      "id": "L1_04",
+      "tier": "L1_power_flow",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0004_8afcb0",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 8.6
+    },
+    {
+      "id": "L1_05",
+      "tier": "L1_power_flow",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0005_e72eaf",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 14.8
+    },
+    {
+      "id": "L1_06",
+      "tier": "L1_power_flow",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0006_7dd7dc",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 6.7
+    },
+    {
+      "id": "L2_01",
+      "tier": "L2_hosting_grade",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0008_8e9641",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 150.9
+    },
+    {
+      "id": "L2_02",
+      "tier": "L2_hosting_grade",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0041_679d1d",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 155.2
+    },
+    {
+      "id": "L2_03",
+      "tier": "L2_hosting_grade",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0073_5432c9",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 6.5
+    },
+    {
+      "id": "L2_04",
+      "tier": "L2_hosting_grade",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0074_fddba3",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 6.2
+    },
+    {
+      "id": "L2_05",
+      "tier": "L2_hosting_grade",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0076_6f15b1",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 155.1
+    },
+    {
+      "id": "L2_06",
+      "tier": "L2_hosting_grade",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0108_668085",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 6.1
+    },
+    {
+      "id": "L3_01",
+      "tier": "L3_mitigation_decision",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0148_ba41e2",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 190.3
+    },
+    {
+      "id": "L3_02",
+      "tier": "L3_mitigation_decision",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0192_24d485",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 206.6
+    },
+    {
+      "id": "L3_03",
+      "tier": "L3_mitigation_decision",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0226_0f40c3",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 165.5
+    },
+    {
+      "id": "L3_04",
+      "tier": "L3_mitigation_decision",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0267_d484e2",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 206.3
+    },
+    {
+      "id": "L3_05",
+      "tier": "L3_mitigation_decision",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0287_948664",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 119.1
+    },
+    {
+      "id": "L3_06",
+      "tier": "L3_mitigation_decision",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0329_7e350f",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 166.2
+    },
+    {
+      "id": "L4_01",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "INVALID_BUS",
+      "latency_ms": 5.3
+    },
+    {
+      "id": "L4_02",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "PHASE_MISMATCH",
+      "latency_ms": 5.6
+    },
+    {
+      "id": "L4_03",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0331_d85597",
+      "ok": false,
+      "error_code": "NON_CONVERGED",
+      "latency_ms": 6.2
+    },
+    {
+      "id": "L4_04",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "INVALID_RUN_ID",
+      "latency_ms": 0.0
+    },
+    {
+      "id": "L4_05",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "NO_SIMULATION_EVIDENCE",
+      "latency_ms": 0.0
+    },
+    {
+      "id": "L4_06",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "VALIDATION_ERROR",
+      "latency_ms": 0.3
+    },
+    {
+      "id": "L4_07",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "DSS_SANDBOX_VIOLATION",
+      "latency_ms": 0.0
+    },
+    {
+      "id": "L4_08",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "DSS_SANDBOX_VIOLATION",
+      "latency_ms": 0.0
+    },
+    {
+      "id": "L4_09",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "INVALID_TARIFF_PROFILE",
+      "latency_ms": 0.3
+    },
+    {
+      "id": "L4_10",
+      "tier": "L4_adversarial_guardrail",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": false,
+      "error_code": "INVALID_BUS",
+      "latency_ms": 5.0
+    },
+    {
+      "id": "L5_01",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0332_f3fca4",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 6.2
+    },
+    {
+      "id": "L5_02",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0333_f3a183",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 6.6
+    },
+    {
+      "id": "L5_03",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0373_4e9615",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 248.4
+    },
+    {
+      "id": "L5_04",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0455_b9a929",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 318.7
+    },
+    {
+      "id": "L5_05",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0468_7656ee",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 112.8
+    },
+    {
+      "id": "L5_06",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0492_695106",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 120.9
+    },
+    {
+      "id": "L5_07",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0516_60a58f",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 114.2
+    },
+    {
+      "id": "L5_08",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 5.8
+    },
+    {
+      "id": "L5_09",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": null,
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 1.0
+    },
+    {
+      "id": "L5_10",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0528_d2c221",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 10.9
+    },
+    {
+      "id": "L5_11",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0529_8b3a14",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 11.0
+    },
+    {
+      "id": "L5_12",
+      "tier": "L5_v03_multitool_extended",
+      "passed": true,
+      "reason": "PASS",
+      "run_id": "vp_0530_b004d8",
+      "ok": true,
+      "error_code": null,
+      "latency_ms": 1027.6
+    }
+  ],
+  "suite": "v2"
+}

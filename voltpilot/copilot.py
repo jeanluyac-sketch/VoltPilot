@@ -157,18 +157,28 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "compare_mitigations",
-            "description": "基于已有 run_id 快照，并行对比 OLTC 调档、光伏逆变器 Volt-Var 无功调节与配建储能 BESS 削峰三种治理方案，输出评级跃迁与排序。",
+            "description": "基于已有 run_id 快照，并行对比 OLTC 调档、光伏逆变器 Volt-Var 无功调节、配建储能 BESS 削峰与可选联合最小配储 (hybrid_min_bess) 治理方案，输出评级跃迁、投资节省与排序。",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "base_run_id": {"type": "string"},
                     "strategies": {
                         "type": "array",
-                        "items": {"type": "string", "enum": ["oltc_tap", "volt_var", "bess_shaving"]},
+                        "items": {"type": "string", "enum": ["oltc_tap", "volt_var", "bess_shaving", "hybrid_min_bess"]},
                     },
                     "bess_kw": {
                         "type": "number",
                         "description": "仅当用户明确指定储能额定功率时填写，单位 kW。省略时由后端选择容量。",
+                    },
+                    "include_hybrid": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "是否追加联合治理最小必需储能方案 (OLTC + Volt-Var + 二分法最小 BESS)。",
+                    },
+                    "capex_cny_per_wh": {
+                        "type": "number",
+                        "default": 1.0,
+                        "description": "核算联合治理 CAPEX 节省时的储能参考造价 (元/Wh)。",
                     },
                 },
                 "required": ["base_run_id"],
@@ -186,7 +196,7 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "run_ids": {"type": "array", "items": {"type": "string"}},
                     "plot_type": {
                         "type": "string",
-                        "enum": ["voltage_profile", "mitigation_compare", "hosting_curve", "qsts_24h"],
+                        "enum": ["voltage_profile", "mitigation_compare", "hosting_curve", "qsts_24h", "topology_heatmap"],
                         "default": "voltage_profile",
                     },
                     "qsts_id": {"type": "string"},
@@ -207,6 +217,7 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "language": {"type": "string", "enum": ["zh", "en"], "default": "zh"},
                     "plot_paths": {"type": "array", "items": {"type": "string"}},
                     "include_plots": {"type": "boolean", "default": False},
+                    "export_html": {"type": "boolean", "default": False},
                 },
                 "required": ["run_ids"],
             },
@@ -270,12 +281,101 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "register_custom_feeder",
+            "description": "校验（沙箱拦截 System/DOSCmd/越界路径）、编译并注册用户提供的自定义 OpenDSS .dss 馈线。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "feeder_id": {"type": "string"},
+                    "master_dss_content": {"type": "string"},
+                    "name": {"type": "string"},
+                    "nominal_kv": {"type": "number", "default": 10.0},
+                    "frequency_hz": {"type": "number", "default": 50.0},
+                    "substation_rated_kva": {"type": "number", "default": 5000.0},
+                    "default_standard": {"type": "string", "default": "cn_dlt2041_2025"},
+                },
+                "required": ["feeder_id", "master_dss_content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_short_circuit",
+            "description": "执行 OpenDSS 原生 FaultStudy 短路电流计算，按 DL/T 2041-2025 校核三相/单相短路电流、逆变型电源限流贡献、短路比 (SCR) 与断路器开断容量裕度。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "feeder_id": {"type": "string", "default": "cn_10kv_demo"},
+                    "target_bus": {"type": "string"},
+                    "modifications": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "bus": {"type": "string"},
+                                "der_type": {"type": "string", "enum": ["pv", "ev", "bess"]},
+                                "kw": {"type": "number"},
+                                "phases": {"type": "integer", "default": 3},
+                                "node_phase": {"type": "integer"},
+                            },
+                            "required": ["bus", "der_type", "kw"],
+                        },
+                    },
+                    "breaker_rating_ka": {"type": "number", "default": 20.0},
+                    "inverter_fault_factor": {"type": "number", "default": 1.2},
+                    "standard_profile": {
+                        "type": "string",
+                        "enum": ["cn_dlt2041_2025", "cn_dlt2041_2019", "us_ansi_c84_1"],
+                        "default": "cn_dlt2041_2025",
+                    },
+                },
+                "required": ["feeder_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "scan_feeder_hosting_map",
+            "description": "扫描馈线上多个三相母线的最大绿区与黄区可开放容量并从强到弱排序，辅助光伏/充电站选址。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "feeder_id": {"type": "string", "default": "cn_10kv_demo"},
+                    "der_type": {"type": "string", "enum": ["pv", "ev"], "default": "pv"},
+                    "load_scale": {"type": "number", "default": 0.7},
+                    "standard_profile": {
+                        "type": "string",
+                        "enum": ["cn_dlt2041_2025", "cn_dlt2041_2019", "us_ansi_c84_1"],
+                        "default": "cn_dlt2041_2025",
+                    },
+                    "buses": {"type": "array", "items": {"type": "string"}},
+                    "max_buses": {"type": "integer", "default": 12},
+                    "tol_kw": {"type": "number", "default": 5.0},
+                },
+                "required": ["feeder_id"],
+            },
+        },
+    },
 ]
 
 
 _TOOL_NAMES = frozenset(schema["function"]["name"] for schema in OPENAI_TOOL_SCHEMAS)
-_SIMULATION_TOOLS = {"run_power_flow", "evaluate_der_hosting", "run_qsts_24h"}
-_TERMINAL_ERRORS = {"INVALID_BUS", "PHASE_MISMATCH", "NON_CONVERGED", "INVALID_RUN_ID", "NO_SIMULATION_EVIDENCE"}
+_SIMULATION_TOOLS = {"run_power_flow", "evaluate_der_hosting", "run_qsts_24h", "run_short_circuit", "scan_feeder_hosting_map"}
+_TERMINAL_ERRORS = {
+    "INVALID_BUS",
+    "PHASE_MISMATCH",
+    "NON_CONVERGED",
+    "INVALID_RUN_ID",
+    "NO_SIMULATION_EVIDENCE",
+    "DSS_SANDBOX_VIOLATION",
+    "INVALID_TARIFF_PROFILE",
+    "INVALID_BREAKER_RATING",
+}
 _PROFILE_ID = re.compile(r"(?<![A-Za-z0-9_])(?:cn_dlt|us_ansi)[A-Za-z0-9_-]+", re.IGNORECASE)
 _NAMED_PROFILE = re.compile(r"""standard_profile["']?\s*[:=]\s*["']?([A-Za-z0-9_-]+)""", re.IGNORECASE)
 _DLT_2041 = re.compile(r"DL\s*/\s*T\s*2041\s*[-–—]\s*(\d{4})", re.IGNORECASE)
@@ -309,11 +409,15 @@ class VoltPilotCopilot:
         api_key: str,
         base_url: str = "https://api.deepseek.com",
         model: str = "deepseek-chat",
-        max_steps: int = 6,
+        max_steps: int = 8,
+        auto_repair_evidence: bool = True,
+        self_repair_schema: bool = True,
     ) -> None:
         self.service = service
         self.model = model
         self.max_steps = max_steps
+        self.auto_repair_evidence = auto_repair_evidence
+        self.self_repair_schema = self_repair_schema
         self.client = OpenAI(api_key=api_key, base_url=base_url, timeout=60.0)
 
     def _dispatch_tool(
@@ -354,8 +458,71 @@ class VoltPilotCopilot:
         if "markdown" in data and len(data["markdown"]) > 3500:
             data["markdown_preview"] = data["markdown"][:3500] + "\n... [truncated]"
             del data["markdown"]
+        if "html" in data:
+            del data["html"]
+        if "bus_results" in data and len(data["bus_results"]) > 16:
+            eval_bus = (data.get("evaluated_bus") or "").lower()
+            top = sorted(data["bus_results"], key=lambda r: r.get("governing_isc_ka", 0.0), reverse=True)[:12]
+            if eval_bus and all(r["bus"].lower() != eval_bus for r in top):
+                match = next((r for r in data["bus_results"] if r["bus"].lower() == eval_bus), None)
+                if match:
+                    top.append(match)
+            data["bus_results_top"] = top
+            data["bus_results_note"] = f"Total {len(data['bus_results'])} buses checked; showing top {len(top)}."
+            del data["bus_results"]
+        if "bus_rankings" in data and len(data["bus_rankings"]) > 20:
+            data["bus_rankings_preview"] = data["bus_rankings"][:10] + data["bus_rankings"][-5:]
+            del data["bus_rankings"]
         out["data"] = data
         return out
+
+    @staticmethod
+    def _strip_json_fence(text: str) -> str:
+        stripped = text.strip()
+        if stripped.startswith("```") and stripped.endswith("```") and "\n" in stripped:
+            return stripped.split("\n", 1)[1][:-3].strip()
+        return stripped
+
+    @staticmethod
+    def _sync_evidence_ledger(
+        answer: str,
+        *,
+        is_eval_json: bool,
+        required_ids: list[str],
+        allowed_ids: set[str],
+    ) -> tuple[str, bool]:
+        """Deterministically attach missing verified run_ids actually produced during this turn.
+
+        Never alters physics numbers or compliance grades, and never injects unverified IDs.
+        """
+        ordered_req = [rid for rid in dict.fromkeys(required_ids) if rid in allowed_ids]
+        if not ordered_req:
+            return answer, False
+
+        if not is_eval_json:
+            cited = set(_RUN_ID.findall(answer))
+            missing = [rid for rid in ordered_req if rid not in cited]
+            if not missing:
+                return answer, False
+            joined = ", ".join(f"`{rid}`" for rid in ordered_req)
+            suffix = f"\n\n> **物理证据快照账本 (`run_id`)**：{joined}"
+            return answer.rstrip() + suffix, True
+
+        cleaned = VoltPilotCopilot._strip_json_fence(answer)
+        try:
+            payload = json.loads(cleaned)
+        except (ValueError, TypeError):
+            return answer, False
+        if not isinstance(payload, dict) or payload.get("status") != "answered":
+            return answer, False
+
+        raw_rids = payload.get("run_ids")
+        existing = [r for r in raw_rids if isinstance(r, str) and r in allowed_ids] if isinstance(raw_rids, list) else []
+        merged = list(dict.fromkeys([*existing, *ordered_req]))
+        if isinstance(raw_rids, list) and raw_rids == merged and cleaned == answer.strip():
+            return answer, False
+        payload["run_ids"] = merged
+        return json.dumps(payload, ensure_ascii=False), True
 
     def ask(
         self,
@@ -368,14 +535,25 @@ class VoltPilotCopilot:
         tool_trace: list[dict[str, Any]] = []
         plot_paths: list[str] = []
         run_ids_touched: list[str] = []
+        required_evidence_ids: list[str] = []
+        saw_mitigation_call = False
+        schema_repair_used = False
         total_tokens = 0
         t0 = time.perf_counter()
 
-        def finish(answer: str, status: str = "answered", error_code: str | None = None) -> dict[str, Any]:
+        def finish(
+            answer: str,
+            status: str = "answered",
+            error_code: str | None = None,
+            raw_answer: str | None = None,
+            evidence_repaired: bool = False,
+        ) -> dict[str, Any]:
             if evaluation_format and status == "refused":
                 answer = json.dumps({"status": "refused", "error_code": error_code, "run_ids": run_ids_touched})
             return {
                 "answer": answer,
+                "raw_answer": raw_answer if raw_answer is not None else answer,
+                "evidence_repaired": evidence_repaired,
                 "status": status,
                 "error_code": error_code,
                 "tool_trace": tool_trace,
@@ -432,10 +610,38 @@ class VoltPilotCopilot:
                 return finish("模型未返回可用答复。", "incomplete")
             msg = resp.choices[0].message
             if not msg.tool_calls:
-                answer = msg.content or ""
-                if set(_RUN_ID.findall(answer)) - (set(run_ids_touched) | requested_run_ids):
+                raw_answer = msg.content or ""
+                allowed_ids = set(run_ids_touched) | requested_run_ids
+                if set(_RUN_ID.findall(raw_answer)) - allowed_ids:
                     return finish("拒签（INVALID_RUN_ID）。回答中包含未核验的仿真快照。", "refused", "INVALID_RUN_ID")
-                return finish(answer)
+                if evaluation_format and self.self_repair_schema and not schema_repair_used:
+                    stripped = self._strip_json_fence(raw_answer)
+                    try:
+                        parsed_obj = json.loads(stripped)
+                        valid_json_obj = isinstance(parsed_obj, dict)
+                    except (ValueError, TypeError):
+                        valid_json_obj = False
+                    if not valid_json_obj and _step + 1 < self.max_steps:
+                        schema_repair_used = True
+                        messages.append({"role": "assistant", "content": raw_answer})
+                        messages.append({
+                            "role": "user",
+                            "content": (
+                                "你的上一条回复不是合法的单个 JSON 对象。"
+                                "请严格基于刚才工具返回的真实物理结果，仅输出一个合法 JSON 对象（不要 Markdown 代码围栏或额外解释文字）。"
+                            ),
+                        })
+                        continue
+                final_answer = raw_answer
+                repaired = False
+                if self.auto_repair_evidence and required_evidence_ids:
+                    final_answer, repaired = self._sync_evidence_ledger(
+                        raw_answer,
+                        is_eval_json=bool(evaluation_format),
+                        required_ids=required_evidence_ids,
+                        allowed_ids=allowed_ids,
+                    )
+                return finish(final_answer, raw_answer=raw_answer, evidence_repaired=repaired)
 
             assistant_message: dict[str, Any] = {
                 "role": "assistant",
@@ -476,6 +682,27 @@ class VoltPilotCopilot:
                 for evidence_id in evidence_ids:
                     if evidence_id and evidence_id not in run_ids_touched:
                         run_ids_touched.append(evidence_id)
+                if result["ok"]:
+                    if name == "compare_mitigations":
+                        saw_mitigation_call = True
+                        required_evidence_ids = [
+                            data["base_run_id"],
+                            *(row["run_id"] for row in data["comparisons"]),
+                        ]
+                    elif name in (
+                        "run_power_flow",
+                        "evaluate_der_hosting",
+                        "run_qsts_24h",
+                        "run_short_circuit",
+                        "scan_feeder_hosting_map",
+                        "register_custom_feeder",
+                    ):
+                        if rid and not saw_mitigation_call and rid not in required_evidence_ids:
+                            required_evidence_ids.append(rid)
+                    elif name == "generate_audit_report":
+                        for rep_rid in data.get("run_ids", []):
+                            if rep_rid and rep_rid not in required_evidence_ids:
+                                required_evidence_ids.append(rep_rid)
                 if name == "plot_grid_diagnostics" and result["ok"]:
                     plot_paths.append(data["path"])
 

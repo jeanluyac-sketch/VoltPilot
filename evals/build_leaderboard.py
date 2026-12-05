@@ -17,9 +17,9 @@ EVALS_DIR = ROOT_DIR / "evals"
 ASSETS_DIR = ROOT_DIR / "docs" / "assets"
 
 
-def collect_benchmarks(evals_dir: Path = EVALS_DIR) -> list[dict[str, Any]]:
+def collect_benchmarks(evals_dir: Path = EVALS_DIR, suite: str = "v1") -> list[dict[str, Any]]:
     by_model: dict[str, dict[str, Any]] = {}
-    # Sort so v2 supersedes v1 cleanly when the same model is evaluated on both
+    # Sort so newer versions supersede earlier logs when the same model is evaluated on the same suite
     for path in sorted(evals_dir.glob("*_compare_*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
@@ -27,8 +27,12 @@ def collect_benchmarks(evals_dir: Path = EVALS_DIR) -> list[dict[str, Any]]:
             continue
         if data.get("mode") != "compare-llm":
             continue
+        log_suite = data.get("suite") or ("v2" if (data.get("total_cases") or 0) > 24 else "v1")
+        if log_suite != suite:
+            continue
         # Require at least half the suite completed to appear on the main leaderboard
-        if (data.get("paired_cases") or 0) < 12:
+        min_pairs = 20 if suite == "v2" else 12
+        if (data.get("paired_cases") or 0) < min_pairs:
             continue
         model_id = str(data.get("model", path.stem))
         by_model[model_id] = {"file": path.name, **data}
@@ -109,14 +113,85 @@ def render_leaderboard_chart(records: list[dict[str, Any]], out_path: Path) -> N
     plt.close(fig)
 
 
+def _avg_tokens(record: dict[str, Any]) -> float:
+    if record.get("voltpilot_avg_tokens") is not None:
+        return float(record["voltpilot_avg_tokens"])
+    rows = [r for r in record.get("rows", []) if r.get("vp_tokens")]
+    return round(sum(float(r["vp_tokens"]) for r in rows) / len(rows), 1) if rows else 0.0
+
+
+def render_pareto_chart(records: list[dict[str, Any]], out_path: Path) -> None:
+    """Plot Accuracy (%) vs Avg Latency (s) with bubble size proportional to Avg Tokens per case."""
+    if not records:
+        return
+    plt.rcParams["font.sans-serif"] = ["Microsoft YaHei", "SimHei", "DejaVu Sans", "Arial"]
+    plt.rcParams["axes.unicode_minus"] = False
+
+    latencies = [float(r.get("voltpilot_avg_sec") or 0.0) for r in records]
+    passes = [float(r.get("voltpilot_pass_rate_pct") or 0.0) for r in records]
+    toks = [_avg_tokens(r) for r in records]
+    names = [r["model"].split("/")[-1] for r in records]
+    palette = ["#16a34a", "#0f766e", "#2563eb", "#7c3aed", "#d97706", "#0891b2", "#dc2626", "#475569"]
+
+    fig, ax = plt.subplots(figsize=(9.8, 5.2), dpi=160)
+    ax.set_facecolor("#f8fafc")
+
+    # Compute latency-accuracy Pareto frontier (lower latency, higher pass rate)
+    pts = sorted(zip(latencies, passes, names), key=lambda t: (t[0], -t[1]))
+    frontier_x, frontier_y = [], []
+    best_p = -1.0
+    for lx, py, _ in pts:
+        if py > best_p:
+            frontier_x.append(lx)
+            frontier_y.append(py)
+            best_p = py
+    if len(frontier_x) >= 2:
+        ax.plot(frontier_x, frontier_y, linestyle="--", color="#16a34a", linewidth=1.6, alpha=0.8, label="帕累托前沿 (速度 × 准确率)")
+    elif len(frontier_x) == 1:
+        ax.axhline(frontier_y[0], linestyle=":", color="#16a34a", linewidth=1.2, alpha=0.65, label=f"满分基准 ({frontier_y[0]:.0f}%)")
+
+    max_tok = max(toks) if any(t > 0 for t in toks) else 1.0
+    for i, (lx, py, tk, nm) in enumerate(zip(latencies, passes, toks, names)):
+        sz = 180 + (480 * (tk / max_tok)) if tk > 0 else 260
+        ax.scatter([lx], [py], s=sz, color=palette[i % len(palette)], alpha=0.82, edgecolor="#0f172a", linewidth=1.2, zorder=4)
+        tok_txt = f"{tk:.0f} tok" if tk > 0 else ""
+        dy = -16 if py >= 98.0 else 12
+        va = "top" if dy < 0 else "bottom"
+        ax.annotate(
+            f"{nm}\n({py:.1f}%, {lx:.1f}s{', ' + tok_txt if tok_txt else ''})",
+            xy=(lx, py),
+            xytext=(0, dy),
+            textcoords="offset points",
+            ha="center",
+            va=va,
+            fontsize=8.0,
+            fontweight="bold" if py >= 95.0 else "normal",
+            color="#0f172a",
+            zorder=5,
+        )
+
+    ax.set_xlabel("平均单题响应耗时 (秒，越左越快)", fontsize=10.5)
+    ax.set_ylabel("VoltPilot 端到端通过率 (%，越高越准)", fontsize=10.5)
+    ax.set_xlim(max(0.0, min(latencies) - 1.5), max(latencies) + 2.2)
+    ax.set_ylim(max(0.0, min(passes) - 12.0), 108.0)
+    ax.set_title("VoltPilot 多模型「准确率 × 耗时 × Token 消耗」帕累托分布（气泡面积 = 平均 Token）", fontsize=11.8, fontweight="bold")
+    ax.grid(True, linestyle="--", alpha=0.4)
+    ax.legend(loc="lower right", fontsize=8.8, frameon=True, facecolor="#ffffff")
+    fig.tight_layout()
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(out_path, dpi=160)
+    plt.close(fig)
+
+
 def main() -> None:
-    records = collect_benchmarks()
+    records = collect_benchmarks(suite="v1")
     if not records:
         print("No *_compare_*.json benchmark files found in evals/.")
         sys.exit(0)
     md = render_leaderboard_markdown(records)
     (EVALS_DIR / "leaderboard.md").write_text(md, encoding="utf-8")
     render_leaderboard_chart(records, ASSETS_DIR / "eval_leaderboard.png")
+    render_pareto_chart(records, ASSETS_DIR / "eval_pareto.png")
     print(md)
 
 

@@ -15,6 +15,7 @@ import numpy as np
 from voltpilot.engine import OpenDSSEngine, SimulationError
 from voltpilot.schemas import RunSnapshot
 from voltpilot.standards import StandardProfile, load_standard_profile, snapshot_standard
+from voltpilot.topology import plot_topology_heatmap_matplotlib
 
 _PLOT_LOCK = threading.RLock()
 
@@ -440,8 +441,10 @@ def plot_grid_diagnostics(
             return plot_voltage_profile(valid, out_dir / f"voltage_profile_{tag}.png")
         if plot_type == "mitigation_compare":
             return plot_mitigation_comparison(valid, out_dir / f"mitigation_compare_{tag}.png")
+        if plot_type == "topology_heatmap":
+            return plot_topology_heatmap_matplotlib(valid, out_dir / f"topology_heatmap_{tag}.png")
 
         raise SimulationError(
             code="INVALID_PLOT_TYPE",
-            message=f"不支持的 plot_type='{plot_type}'，可选: voltage_profile, mitigation_compare, hosting_curve, qsts_24h。",
+            message=f"不支持的 plot_type='{plot_type}'，可选: voltage_profile, mitigation_compare, hosting_curve, qsts_24h, topology_heatmap。",
         )

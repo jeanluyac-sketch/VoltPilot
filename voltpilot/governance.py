@@ -296,8 +296,10 @@ def compare_mitigations(
     base_run_id: str,
     strategies: list[MitigationStrategy] | None = None,
     bess_kw: float | None = None,
+    include_hybrid: bool = False,
+    capex_cny_per_wh: float = 1.0,
 ) -> dict[str, Any]:
-    """Compare OLTC tap adjustment, inverter Volt-Var control, and BESS shaving on an identical base snapshot."""
+    """Compare OLTC tap adjustment, inverter Volt-Var, BESS shaving, and optional hybrid minimal-BESS."""
     base_snap = engine.store.require(base_run_id)
     if not base_snap.converged or base_snap.compliance is None:
         raise SimulationError(
@@ -306,9 +308,12 @@ def compare_mitigations(
         )
 
     standard = snapshot_standard(base_snap)
-    selected: list[MitigationStrategy] = list(
-        strategies or ["oltc_tap", "volt_var", "bess_shaving"]
-    )
+    if strategies is not None:
+        selected: list[MitigationStrategy] = list(strategies)
+    else:
+        selected = ["oltc_tap", "volt_var", "bess_shaving"]
+    if include_hybrid and "hybrid_min_bess" not in selected:
+        selected.append("hybrid_min_bess")
     base_grade = base_snap.compliance.grade
     base_bottleneck = base_snap.compliance.dominant_bottleneck
     base_loss = base_snap.metrics.losses_kw or 0.0
@@ -495,8 +500,21 @@ def compare_mitigations(
             "recommended_bess_kwh_2h": round(chosen_kw * 2.0, 1),
             "bess_mode": "charge_absorb" if sign < 0 else "discharge_support",
             "v2_economics_hook_ready": True,
-            "engineering_tradeoff": "同时缓解末端过电压与主变反向负载率，且直接满足 DL/T 2041-2025 柔性解锁要求；缺点是 CAPEX 较高（后续可对接二期分省电价插件测算回本周期）。",
+            "engineering_tradeoff": "同时缓解末端过电压与主变反向负载率，且直接满足 DL/T 2041-2025 柔性解锁要求；已支持联动 estimate_bess_economics 测算分省电价回本周期与 IRR。",
         }))
+
+    # 4. Hybrid Coordinated Mitigation: OLTC + Smart Inverter Volt-Var + Binary-Searched Minimum BESS (v0.3)
+    if "hybrid_min_bess" in selected:
+        hyb_row = _solve_hybrid_min_bess(
+            engine=engine,
+            base_snap=base_snap,
+            standard=standard,
+            is_overvoltage_regime=is_overvoltage_regime,
+            base_loss=base_loss,
+            standalone_bess_row=next((r for r in comparisons if r["strategy"] == "bess_shaving"), None),
+            capex_cny_per_wh=capex_cny_per_wh,
+        )
+        comparisons.append(hyb_row)
 
     # Rank strategies deterministically
     comparisons.sort(
@@ -560,4 +578,411 @@ def _format_mitigation_row(
         "yellow_violations": yel_v,
         "dominant_bottleneck_after": after.compliance.dominant_bottleneck if after.compliance else None,
         "params": extra,
+    }
+
+
+def _apply_volt_var_mods(
+    base_snap: RunSnapshot, ratio: float, is_overvoltage_regime: bool
+) -> tuple[list[DERModification], float]:
+    """Return modified DER list with inverter reactive control at `ratio = Q/P`."""
+    if abs(ratio) < 1e-6:
+        return list(base_snap.modifications), 0.0
+    pv_mods = [m for m in base_snap.modifications if m.der_type == "pv" and m.kw > 0]
+    if pv_mods:
+        new_mods: list[DERModification] = []
+        q_sum = 0.0
+        for m in base_snap.modifications:
+            if m.der_type == "pv" and m.kw > 0:
+                q_inj = round(m.kw * ratio, 2)
+                q_sum += q_inj
+                new_mods.append(m.model_copy(update={"kvar": q_inj}))
+            else:
+                new_mods.append(m)
+        return new_mods, round(q_sum, 2)
+    target_bus = (
+        base_snap.metrics.v_max_bus if is_overvoltage_regime else base_snap.metrics.v_min_bus
+    ) or base_snap.bus_voltages[-1].bus
+    q_inj = round(ratio * max(base_snap.metrics.total_load_kw or 1000.0, 500.0), 2)
+    return (
+        list(base_snap.modifications)
+        + [
+            DERModification(
+                bus=target_bus,
+                der_type="pv",
+                kw=0.0,
+                kvar=q_inj,
+                phases=3,
+                name="vp_hybrid_volt_var_svg",
+            )
+        ],
+        q_inj,
+    )
+
+
+def _solve_hybrid_min_bess(
+    engine: OpenDSSEngine,
+    base_snap: RunSnapshot,
+    standard: Any,
+    is_overvoltage_regime: bool,
+    base_loss: float,
+    standalone_bess_row: dict[str, Any] | None,
+    capex_cny_per_wh: float = 1.0,
+) -> dict[str, Any]:
+    """Coordinate zero-CAPEX OLTC + inverter Volt-Var first, then binary-search minimal residual BESS."""
+    der_mods = [m for m in base_snap.modifications if m.der_type in ("pv", "ev") and m.kw > 0]
+    if der_mods:
+        primary_mod = max(der_mods, key=lambda m: m.kw)
+        bess_bus = primary_mod.bus
+        bess_phases = primary_mod.phases
+        bess_node_phase = primary_mod.node_phase
+        ref_kw = sum(m.kw for m in der_mods)
+    else:
+        bess_bus = (
+            base_snap.metrics.v_max_bus if is_overvoltage_regime else base_snap.metrics.v_min_bus
+        ) or base_snap.bus_voltages[-1].bus
+        bess_phases = 3
+        bess_node_phase = None
+        ref_kw = max(base_snap.metrics.total_load_kw or 1000.0, 500.0)
+
+    sign = -1.0 if is_overvoltage_regime else 1.0
+    deltas = [0.0, -2.0, -4.0, -6.0] if is_overvoltage_regime else [0.0, 2.0, 4.0, 6.0]
+    ratios = [0.0, -0.20, -0.33] if is_overvoltage_regime else [0.0, 0.20, 0.33]
+
+    def _zero_capex_score(snap: RunSnapshot) -> tuple[int, float, float, float]:
+        if not snap.converged or snap.compliance is None:
+            return (0, -999.0, -999.0, -999999.0)
+        rank = GRADE_RANK[snap.compliance.grade]
+        red_cnt = sum(1 for v in snap.compliance.violations if v.severity == "RED")
+        yel_cnt = sum(1 for v in snap.compliance.violations if v.severity == "YELLOW")
+        vmax = snap.metrics.v_max_pu or 1.0
+        vmin = snap.metrics.v_min_pu or 1.0
+        v_overshoot = max(0.0, vmax - standard.v_warn_max_pu) + max(0.0, standard.v_warn_min_pu - vmin)
+        loss = snap.metrics.losses_kw if snap.metrics.losses_kw is not None else base_loss
+        # If GREEN, minimize losses directly; otherwise maximize voltage headroom released before sizing BESS
+        if snap.compliance.grade == "GREEN":
+            return (rank, 0.0, 0.0, -loss)
+        return (rank, -(red_cnt * 10 + yel_cnt), -round(v_overshoot, 4), -loss)
+
+    # Step 1: Select best zero-CAPEX (OLTC, Volt-Var) pair releasing maximum voltage headroom without BESS
+    best_zero_snap: RunSnapshot | None = None
+    best_delta = 0.0
+    best_ratio = 0.0
+    best_q_kvar = 0.0
+    for d_vreg in deltas:
+        for ratio in ratios:
+            mods_vv, q_sum = _apply_volt_var_mods(base_snap, ratio, is_overvoltage_regime)
+            cand = engine.run_power_flow(
+                feeder_id=base_snap.feeder_id,
+                standard_profile=standard,
+                load_scale=base_snap.load_scale,
+                modifications=mods_vv,
+                label="hyb_probe",
+                reg_vreg_delta=d_vreg if abs(d_vreg) > 1e-6 else None,
+                save_snapshot=False,
+            )
+            if best_zero_snap is None or _zero_capex_score(cand) > _zero_capex_score(best_zero_snap):
+                best_zero_snap = cand
+                best_delta = d_vreg
+                best_ratio = ratio
+                best_q_kvar = q_sum
+
+    assert best_zero_snap is not None
+    base_vv_mods, _ = _apply_volt_var_mods(base_snap, best_ratio, is_overvoltage_regime)
+
+    def _eval_with_bess(kw_mag: float, save: bool = False) -> RunSnapshot:
+        mods = list(base_vv_mods)
+        if kw_mag > 1e-3:
+            mods.append(
+                DERModification(
+                    bus=bess_bus,
+                    der_type="bess",
+                    kw=sign * kw_mag,
+                    phases=bess_phases,
+                    node_phase=bess_node_phase,
+                    name="vp_hybrid_min_bess",
+                )
+            )
+        return engine.run_power_flow(
+            feeder_id=base_snap.feeder_id,
+            standard_profile=standard,
+            load_scale=base_snap.load_scale,
+            modifications=mods,
+            label=f"联合治理 (OLTC {best_delta:+.0f}V + Q/P {best_ratio:+.2f} + 储能 {kw_mag:.0f} kW)",
+            reg_vreg_delta=best_delta if abs(best_delta) > 1e-6 else None,
+            mitigation_applied="hybrid_min_bess",
+            mitigation_params={
+                "vreg_delta_120v_base": best_delta,
+                "q_to_p_ratio": best_ratio,
+                "total_q_kvar": best_q_kvar,
+                "bess_bus": bess_bus,
+                "bess_kw": round(kw_mag, 1),
+                "recommended_bess_kwh_2h": round(kw_mag * 2.0, 1),
+            },
+            save_snapshot=save,
+        )
+
+    # Step 2: Binary-search minimum residual BESS (5 kW tolerance) to reach GREEN (or YELLOW fallback)
+    chosen_kw = 0.0
+    if not (best_zero_snap.converged and best_zero_snap.compliance and best_zero_snap.compliance.grade == "GREEN"):
+        hi_cap = max(ref_kw, 100.0)
+        hi_snap = _eval_with_bess(hi_cap, save=False)
+        target_grades: set[GradeLevel] | None = None
+        if hi_snap.converged and hi_snap.compliance:
+            if hi_snap.compliance.grade == "GREEN":
+                target_grades = {"GREEN"}
+            elif hi_snap.compliance.grade == "YELLOW":
+                target_grades = {"GREEN", "YELLOW"}
+
+        if target_grades is not None:
+            lo = 0.0
+            hi = hi_cap
+            for _ in range(11):
+                if hi - lo <= 5.0:
+                    break
+                mid = round((lo + hi) / 2.0, 1)
+                mid_snap = _eval_with_bess(mid, save=False)
+                g = mid_snap.compliance.grade if mid_snap.compliance else "UNKNOWN"
+                if mid_snap.converged and g in target_grades:
+                    hi = mid
+                else:
+                    lo = mid
+            chosen_kw = round(hi / 5.0) * 5.0
+            # Verify rounded value still meets target grade; round up by 5 kW if not
+            chk = _eval_with_bess(chosen_kw, save=False)
+            if not (chk.converged and chk.compliance and chk.compliance.grade in target_grades):
+                chosen_kw = round(hi + 0.4, 1)
+        else:
+            chosen_kw = round(hi_cap, 1)
+
+    final_snap = _eval_with_bess(chosen_kw, save=True)
+
+    # Step 3: Quantify exact BESS & CAPEX savings versus standalone BESS
+    if standalone_bess_row is not None:
+        standalone_kw = float(standalone_bess_row["params"].get("bess_kw", 0.0))
+    else:
+        # Compute deterministic standalone BESS minimum via quick binary search
+        def _eval_solo(kw_mag: float) -> RunSnapshot:
+            mods = list(base_snap.modifications)
+            if kw_mag > 1e-3:
+                mods.append(
+                    DERModification(
+                        bus=bess_bus,
+                        der_type="bess",
+                        kw=sign * kw_mag,
+                        phases=bess_phases,
+                        node_phase=bess_node_phase,
+                        name="vp_solo_bess_ref",
+                    )
+                )
+            return engine.run_power_flow(
+                feeder_id=base_snap.feeder_id,
+                standard_profile=standard,
+                load_scale=base_snap.load_scale,
+                modifications=mods,
+                label="solo_ref",
+                save_snapshot=False,
+            )
+
+        solo_hi = max(ref_kw, 100.0)
+        solo_lo = 0.0
+        for _ in range(10):
+            if solo_hi - solo_lo <= 10.0:
+                break
+            mid = (solo_lo + solo_hi) / 2.0
+            ms = _eval_solo(mid)
+            if ms.converged and ms.compliance and ms.compliance.grade == "GREEN":
+                solo_hi = mid
+            else:
+                solo_lo = mid
+        standalone_kw = round(solo_hi, 1)
+
+    saved_kw = round(max(0.0, standalone_kw - chosen_kw), 1)
+    saved_kwh_2h = round(saved_kw * 2.0, 1)
+    reduction_pct = round(100.0 * saved_kw / standalone_kw, 1) if standalone_kw > 1e-6 else 0.0
+    # 1 kWh = 1000 Wh -> capex in 万元 = kWh * 1000 * (cny/Wh) / 10000 = kWh * capex_cny_per_wh / 10
+    capex_saved_wan = round(saved_kwh_2h * capex_cny_per_wh / 10.0, 2)
+    hybrid_capex_wan = round(chosen_kw * 2.0 * capex_cny_per_wh / 10.0, 2)
+
+    return _format_mitigation_row(
+        "hybrid_min_bess",
+        "联合治理（OLTC + Volt-Var + 最小必需储能）",
+        base_snap,
+        final_snap,
+        {
+            "vreg_delta_120v_base": best_delta,
+            "q_to_p_ratio": best_ratio,
+            "total_q_kvar": best_q_kvar,
+            "bess_bus": bess_bus,
+            "bess_kw": round(chosen_kw, 1),
+            "recommended_bess_kwh_2h": round(chosen_kw * 2.0, 1),
+            "bess_mode": "charge_absorb" if sign < 0 else "discharge_support",
+            "standalone_bess_ref_kw": round(standalone_kw, 1),
+            "bess_kw_saved": saved_kw,
+            "bess_kwh_saved_2h": saved_kwh_2h,
+            "bess_reduction_pct": reduction_pct,
+            "capex_cny_per_wh": round(capex_cny_per_wh, 2),
+            "hybrid_bess_capex_wan_cny": hybrid_capex_wan,
+            "capex_saved_wan_cny": capex_saved_wan,
+            "engineering_tradeoff": (
+                f"先由零新增投资的 OLTC({best_delta:+.0f}V) 与逆变器无功(Q/P={best_ratio:+.2f})释放电压裕度，"
+                f"再二分求解最小补缺储能 {chosen_kw:.0f} kW / {chosen_kw * 2:.0f} kWh；"
+                f"较纯储能方案节省 {saved_kw:.0f} kW（-{reduction_pct:.1f}%，约省投资 {capex_saved_wan:.1f} 万元 @ {capex_cny_per_wh:.1f} 元/Wh）。"
+            ),
+        },
+    )
+
+
+def scan_feeder_hosting_map(
+    engine: OpenDSSEngine,
+    feeder_id: str = "cn_10kv_demo",
+    der_type: str = "pv",
+    load_scale: float = 0.7,
+    standard_profile: str = "cn_dlt2041_2025",
+    buses: list[str] | None = None,
+    max_buses: int = 12,
+    tol_kw: float = 5.0,
+) -> dict[str, Any]:
+    """Scan hosting capacity across multiple 3-phase MV buses on a feeder and rank strongest to weakest."""
+    if der_type not in ("pv", "ev"):
+        raise SimulationError(
+            code="INVALID_DER_TYPE",
+            message=f"der_type 必须为 'pv' 或 'ev'，收到 '{der_type}'。",
+        )
+    if max_buses < 1 or max_buses > 40:
+        raise SimulationError(code="INVALID_PARAM", message="max_buses 须在 1–40 之间。")
+
+    standard = load_standard_profile(standard_profile)
+    meta = engine.inspect_feeder(feeder_id)
+    rated_kva = float(meta["feeder"]["substation_rated_kva"])
+    baseline = engine.run_power_flow(
+        feeder_id=feeder_id,
+        standard_profile=standard,
+        load_scale=load_scale,
+        modifications=[],
+        label=f"hosting_map_base_{feeder_id}",
+        save_snapshot=True,
+    )
+    if not baseline.converged:
+        raise SimulationError(
+            code="NON_CONVERGED",
+            message=f"馈线 '{feeder_id}' 基准潮流未收敛，无法执行全网承载力扫描。",
+        )
+
+    three_phase_buses = [b for b in baseline.bus_voltages if len(b.phases) >= 3]
+    bus_lookup = {b.bus.lower(): b for b in three_phase_buses}
+    all_lookup = {b.bus.lower(): b for b in baseline.bus_voltages}
+
+    if buses:
+        selected_buses = []
+        for req in buses:
+            key = req.strip().lower()
+            if key not in all_lookup:
+                from voltpilot.engine import resolve_bus_name
+                resolve_bus_name(req, meta["all_bus_names"])
+            if key not in bus_lookup:
+                raise SimulationError(
+                    code="PHASE_MISMATCH",
+                    message=f"母线 '{req}' 非三相母线，全网三相承载力排行仅支持三相节点。",
+                )
+            selected_buses.append(bus_lookup[key])
+    else:
+        if len(three_phase_buses) <= max_buses:
+            selected_buses = list(three_phase_buses)
+        else:
+            rec_set = {b.lower() for b in meta["recommended_der_buses"]}
+            picked: list[Any] = [b for b in three_phase_buses if b.bus.lower() in rec_set]
+            remaining = [b for b in three_phase_buses if b.bus.lower() not in rec_set]
+            need = max(0, max_buses - len(picked))
+            if need > 0 and remaining:
+                step = max(1, len(remaining) // need)
+                picked.extend(remaining[::step][:need])
+            selected_buses = picked[:max_buses]
+
+    scan_max = round(rated_kva * 1.25, -2)
+    coarse_step = max(250.0, round(scan_max / 8.0, -1))
+    base_grade: GradeLevel = baseline.compliance.grade if baseline.compliance else "UNKNOWN"
+
+    rankings: list[dict[str, Any]] = []
+    for bv in selected_buses:
+        lo_g, hi_g = 0.0, None
+        lo_y, hi_y = 0.0, None
+        red_bot: str | None = None
+
+        cur = coarse_step
+        while cur <= scan_max + 1e-6:
+            snap = _eval_single_der_point(
+                engine, feeder_id, standard, bv.bus, der_type, cur, 3, None, load_scale
+            )
+            g: GradeLevel = snap.compliance.grade if snap.compliance else "UNKNOWN"
+            dom = snap.compliance.dominant_bottleneck if snap.compliance else "non_converged"
+            if g == "GREEN":
+                if hi_g is None:
+                    lo_g = cur
+                if hi_y is None:
+                    lo_y = cur
+            elif g == "YELLOW":
+                if hi_g is None:
+                    hi_g = cur
+                if hi_y is None:
+                    lo_y = cur
+            else:
+                if hi_g is None:
+                    hi_g = cur
+                if hi_y is None:
+                    hi_y = cur
+                    red_bot = dom
+                break
+            cur += coarse_step
+
+        if base_grade == "GREEN" and hi_g is not None:
+            max_g, _ = _binary_search_limit(
+                engine, feeder_id, standard, bv.bus, der_type, 3, None, load_scale,
+                lo_g, hi_g, {"GREEN"}, tol_kw=tol_kw, max_iter=10,
+            )
+        elif base_grade == "GREEN":
+            max_g = lo_g
+        else:
+            max_g = 0.0
+
+        if base_grade in ("GREEN", "YELLOW") and hi_y is not None:
+            max_y, b_r = _binary_search_limit(
+                engine, feeder_id, standard, bv.bus, der_type, 3, None, load_scale,
+                max(lo_y, max_g), hi_y, {"GREEN", "YELLOW"}, tol_kw=tol_kw, max_iter=10,
+            )
+            red_bot = red_bot or b_r
+        elif base_grade in ("GREEN", "YELLOW"):
+            max_y = max(lo_y, max_g)
+        else:
+            max_y = 0.0
+
+        rankings.append(
+            {
+                "bus": bv.bus,
+                "distance_km": bv.distance_km,
+                "kv_base_ll": bv.kv_base_ll,
+                "baseline_v_mean_pu": bv.v_mean_pu,
+                "max_green_kw": round(max_g, 1),
+                "max_yellow_flexible_kw": round(max(max_y, max_g), 1),
+                "first_red_bottleneck": red_bot,
+            }
+        )
+
+    rankings.sort(key=lambda r: (r["max_green_kw"], r["max_yellow_flexible_kw"], -r["distance_km"]), reverse=True)
+    for i, row in enumerate(rankings, start=1):
+        row["rank"] = i
+
+    return {
+        "baseline_run_id": baseline.run_id,
+        "feeder_id": feeder_id,
+        "standard_profile": standard.id,
+        "der_type": der_type,
+        "load_scale": load_scale,
+        "baseline_grade": base_grade,
+        "tolerance_kw": tol_kw,
+        "total_buses_scanned": len(rankings),
+        "strongest_bus": rankings[0]["bus"] if rankings else None,
+        "strongest_max_green_kw": rankings[0]["max_green_kw"] if rankings else None,
+        "weakest_bus": rankings[-1]["bus"] if rankings else None,
+        "weakest_max_green_kw": rankings[-1]["max_green_kw"] if rankings else None,
+        "bus_rankings": rankings,
     }

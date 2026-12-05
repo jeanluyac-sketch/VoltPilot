@@ -1,4 +1,4 @@
-"""VoltPilot v0.2 Dual-Mode Streamlit Workbench (Zero-Key Interactive Mode + Optional Multi-Model AI Copilot)."""
+"""VoltPilot v0.3 Dual-Mode Streamlit Workbench (Zero-Key Interactive Mode + Optional Multi-Model AI Copilot)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 # Ensure repo root is importable when launched via `streamlit run app/streamlit_app.py`
@@ -19,10 +20,11 @@ from voltpilot.feeders.registry import FEEDER_REGISTRY, list_feeders
 from voltpilot.service import VoltPilotService
 from voltpilot.standards import list_standard_profiles
 from voltpilot.timeseries import EV_PROFILES, LOAD_PROFILES, PV_PROFILES
+from voltpilot.topology import build_topology_plotly_figure
 
 
 st.set_page_config(
-    page_title="VoltPilot v0.2 | 配电网物理仿真与 AI 承载力治理工作台",
+    page_title="VoltPilot v0.3 | 配电网物理仿真与 AI 承载力治理工作台",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -41,7 +43,7 @@ def cached_feeder_meta(feeder_id: str, cache_bust: int = 0) -> dict:
     return svc.load_feeder(feeder_id)["data"]
 
 
-def render_grade_banner(grade: str, grade_zh: str, summary: str, run_id: str | None) -> None:
+def render_grade_banner(grade: str, grade_zh: str, summary: str, run_id: str | None, extra_label: str = "") -> None:
     color_map = {
         "GREEN": ("#dcfce7", "#166534", "绿区 GREEN"),
         "YELLOW": ("#fef3c7", "#92400e", "黄区 YELLOW"),
@@ -49,16 +51,51 @@ def render_grade_banner(grade: str, grade_zh: str, summary: str, run_id: str | N
         "UNKNOWN": ("#f1f5f9", "#334155", "拒签 UNKNOWN"),
     }
     bg, fg, title = color_map.get(grade, color_map["UNKNOWN"])
+    extra_html = f" | {extra_label}" if extra_label else ""
     st.markdown(
         f"""
         <div style="background:{bg}; color:{fg}; padding:14px 18px; border-radius:10px; border-left:6px solid {fg}; margin-bottom:12px;">
             <div style="font-size:1.15rem; font-weight:700;">{title} · {grade_zh}</div>
             <div style="margin-top:4px; font-size:0.95rem;">{summary}</div>
-            <div style="margin-top:6px; font-size:0.82rem; opacity:0.85;">物理证据快照 run_id: <code>{run_id or 'N/A'}</code></div>
+            <div style="margin-top:6px; font-size:0.82rem; opacity:0.85;">物理证据快照 run_id: <code>{run_id or 'N/A'}</code>{extra_html}</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
+
+
+def _render_hosting_eval(
+    svc: VoltPilotService,
+    feeder_id: str,
+    bus_name: str,
+    der_type: str,
+    target_kw: float,
+    load_scale: float,
+    standard_profile: str,
+) -> dict:
+    env = svc.evaluate_der_hosting(
+        feeder_id=feeder_id,
+        bus_name=bus_name,
+        der_type=der_type,
+        target_kw=target_kw,
+        load_scale=load_scale,
+        standard_profile=standard_profile,
+    )
+    st.session_state["last_hosting_env"] = env
+    st.session_state.pop("last_mitigation_env", None)
+    st.session_state.pop("mitigation_plots", None)
+    if env["ok"]:
+        hd = env["data"]
+        v_rids = [rid for rid in [hd.get("baseline_run_id"), hd.get("target_run_id")] if rid]
+        p_vp = svc.plot_grid_diagnostics(run_ids=v_rids, plot_type="voltage_profile")
+        p_hc = svc.plot_grid_diagnostics(run_ids=[env["run_id"]], plot_type="hosting_curve")
+        st.session_state["hosting_plots"] = {
+            "vp": p_vp["data"]["path"] if p_vp["ok"] else None,
+            "hc": p_hc["data"]["path"] if p_hc["ok"] else None,
+        }
+    else:
+        st.session_state.pop("hosting_plots", None)
+    return env
 
 
 def main() -> None:
@@ -66,10 +103,10 @@ def main() -> None:
     if "custom_feeder_version" not in st.session_state:
         st.session_state["custom_feeder_version"] = 0
 
-    st.title("VoltPilot v0.2 — 配电网承载力评估、24h 时序与储能经济性工作台")
+    st.title("VoltPilot v0.3 — 配电网承载力评估、拓扑热力图与 AI 治理工作台")
     st.caption(
-        "Physics-Grounded OpenDSS + MCP + 中国国标（DL/T 2041-2025 / GB/T 12325 / GB/T 15543）& US ANSI C84.1 | "
-        "默认免 API Key 即开即用，支持二分法精确承载力、24h QSTS 时序、自定义 .dss 上传与分省储能经济性试算"
+        "Physics-Grounded OpenDSS + 11 MCP Tools + 国标 DL/T 2041-2025 / GB/T 12325 / GB/T 15543 & US ANSI C84.1 | "
+        "免 API Key 即开即用：二分法精确承载力、交互式单线拓扑热力图、联合治理最小配储、短路电流校核、24h QSTS 与四省储能经济性"
     )
 
     # Sidebar: Deterministic Simulation Controls (Zero-Key)
@@ -164,6 +201,7 @@ def main() -> None:
             step=100.0,
         )
         load_scale = st.slider("背景负荷倍率（模拟午间轻载/晚峰重载）", 0.4, 1.8, 0.7 if der_type == "pv" else 1.2, 0.1)
+        include_hybrid = st.checkbox("治理对比包含联合最小配储 (OLTC+VV+BESS)", value=True)
 
         run_eval_btn = st.button("运行承载力评估（二分法精确边界）", type="primary", width="stretch")
         run_mit_btn = st.button("一键执行 What-If 治理方案比选", width="stretch")
@@ -171,89 +209,58 @@ def main() -> None:
     # Trigger actions
     if run_eval_btn:
         with st.spinner("正在调用 OpenDSS 执行确定性潮流与二分法精确承载力求解..."):
-            env = svc.evaluate_der_hosting(
-                feeder_id=feeder_id,
-                bus_name=bus_name,
-                der_type=der_type,
-                target_kw=target_kw,
-                load_scale=load_scale,
-                standard_profile=standard_profile,
-            )
-            st.session_state["last_hosting_env"] = env
-            st.session_state.pop("last_mitigation_env", None)
-            st.session_state.pop("mitigation_plots", None)
-            if env["ok"]:
-                hd = env["data"]
-                v_rids = [rid for rid in [hd.get("baseline_run_id"), hd.get("target_run_id")] if rid]
-                p_vp = svc.plot_grid_diagnostics(run_ids=v_rids, plot_type="voltage_profile")
-                p_hc = svc.plot_grid_diagnostics(run_ids=[env["run_id"]], plot_type="hosting_curve")
-                st.session_state["hosting_plots"] = {
-                    "vp": p_vp["data"]["path"] if p_vp["ok"] else None,
-                    "hc": p_hc["data"]["path"] if p_hc["ok"] else None,
-                }
-            else:
-                st.session_state.pop("hosting_plots", None)
+            _render_hosting_eval(svc, feeder_id, bus_name, der_type, target_kw, load_scale, standard_profile)
 
     if run_mit_btn:
         if "last_hosting_env" not in st.session_state:
             with st.spinner("先为您生成目标工况快照..."):
-                env = svc.evaluate_der_hosting(
-                    feeder_id=feeder_id,
-                    bus_name=bus_name,
-                    der_type=der_type,
-                    target_kw=target_kw,
-                    load_scale=load_scale,
-                    standard_profile=standard_profile,
-                )
-                st.session_state["last_hosting_env"] = env
-                if env["ok"]:
-                    hd = env["data"]
-                    v_rids = [rid for rid in [hd.get("baseline_run_id"), hd.get("target_run_id")] if rid]
-                    p_vp = svc.plot_grid_diagnostics(run_ids=v_rids, plot_type="voltage_profile")
-                    p_hc = svc.plot_grid_diagnostics(run_ids=[env["run_id"]], plot_type="hosting_curve")
-                    st.session_state["hosting_plots"] = {
-                        "vp": p_vp["data"]["path"] if p_vp["ok"] else None,
-                        "hc": p_hc["data"]["path"] if p_hc["ok"] else None,
-                    }
+                _render_hosting_eval(svc, feeder_id, bus_name, der_type, target_kw, load_scale, standard_profile)
         base_rid = st.session_state["last_hosting_env"].get("run_id")
         if base_rid:
-            with st.spinner("正在并行对比 OLTC 调档 / Volt-Var 无功 / 配建储能 BESS..."):
-                mit_env = svc.compare_mitigations(base_run_id=base_rid)
+            with st.spinner("正在并行对比 OLTC / Volt-Var / 纯储能 / 联合最小配储..."):
+                mit_env = svc.compare_mitigations(base_run_id=base_rid, include_hybrid=include_hybrid)
                 st.session_state["last_mitigation_env"] = mit_env
                 if mit_env["ok"]:
                     md = mit_env["data"]
                     plot_rids = [md["base_run_id"]] + [r["run_id"] for r in md["comparisons"]]
                     p_cmp = svc.plot_grid_diagnostics(run_ids=plot_rids, plot_type="mitigation_compare")
                     p_vp = svc.plot_grid_diagnostics(run_ids=plot_rids, plot_type="voltage_profile")
+                    after_rid = md["recommended_run_id"]
+                    p_topo = svc.plot_grid_diagnostics(
+                        run_ids=[md["base_run_id"], after_rid],
+                        plot_type="topology_heatmap",
+                    )
                     st.session_state["mitigation_plots"] = {
                         "cmp": p_cmp["data"]["path"] if p_cmp["ok"] else None,
                         "vp": p_vp["data"]["path"] if p_vp["ok"] else None,
+                        "topo": p_topo["data"]["path"] if p_topo["ok"] else None,
                     }
 
-    tab1, tab2, tab3, tab4, tab5 = st.tabs(
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
         [
-            "承载力评估与诊断",
+            "承载力评估与拓扑热力图",
             "What-If 治理与储能经济性",
             "24h 时序仿真 (QSTS)",
+            "短路校核与全网排行",
             "溯源工程报告",
             "AI Copilot 对话（多模型可选）",
         ]
     )
 
-    # ---------------- TAB 1: Hosting Capacity & Diagnostics ----------------
+    # ---------------- TAB 1: Hosting Capacity & Interactive Topology Heatmap ----------------
     with tab1:
         hosting_env = st.session_state.get("last_hosting_env")
         if not hosting_env:
             st.markdown(
                 f"""
-                ### 欢迎使用 VoltPilot v0.2（免 Key 模式已就绪）
+                ### 欢迎使用 VoltPilot v0.3（免 Key 模式已就绪）
                 当前选中馈线：**{spec['name']}**（标称电压 `{spec['nominal_kv']} kV`，主变参考容量 `{spec['substation_rated_kva']:.0f} kVA`，母线数 `{feeder_data['bus_count']}`）。
 
-                点击左侧 **「运行承载力评估（二分法精确边界）」** 即可体验完整闭环：
-                1. OpenDSS 确定性三相潮流求解与不可变 `run_id` 快照留痕；
-                2. 按 **DL/T 2041-2025 / GB/T 12325 / GB/T 15543**（或美国 ANSI C84.1）判定 **绿/黄/红区**，并用二分法精确收敛至 `±1 kW` 最大可开放容量；
-                3. 在第二标签页对比 **OLTC / Volt-Var / BESS** 三方案，并直接联动 **中国四省工商业电价测算储能回本周期与 IRR**；
-                4. 在第三标签页运行 **24 小时 QSTS 时序仿真**，观察昼间光伏过电压与晚峰负荷低电压的全天候演化。
+                点击左侧 **「运行承载力评估（二分法精确边界）」** 即可体验完整工程闭环：
+                1. OpenDSS 确定性三相潮流求解与不可变 `run_id` 快照留痕，支持 **交互式单线拓扑热力图**（悬停查看母线电压与支路负载率）；
+                2. 按 **DL/T 2041-2025 / GB/T 12325 / GB/T 15543**（或美国 ANSI C84.1）判定 **绿/黄/红区**，二分法精确收敛至 `±1 kW`；
+                3. 在第二标签页对比 **OLTC / Volt-Var / 纯储能 / 联合最小配储（自动核算 CAPEX 节省）**，并联动四省工商业电价测算回收期与 IRR；
+                4. 在第三、四标签页运行 **24h QSTS 时序仿真**、**短路电流与断路器遮断容量校核** 及 **全馈线母线承载力排行**。
                 """
             )
         else:
@@ -281,6 +288,13 @@ def main() -> None:
                 )
                 c5.metric("全网有功网损", f"{m['losses_kw']:.1f} kW" if m.get("losses_kw") is not None else "-", f"线路最大负载 {m.get('max_line_loading_pct') or 0:.1f}%")
 
+                # Interactive Plotly Single-Line Topology Heatmap
+                snap_obj = svc.store.get(hosting_env["run_id"]) if hosting_env.get("run_id") else None
+                if snap_obj and snap_obj.converged and snap_obj.branches:
+                    st.subheader("交互式配电网单线拓扑热力图（悬停查看节点电压与线路负载）")
+                    topo_fig = build_topology_plotly_figure(snap_obj)
+                    st.plotly_chart(topo_fig, width="stretch")
+
                 h_plots = st.session_state.get("hosting_plots") or {}
                 col_l, col_r = st.columns(2)
                 with col_l:
@@ -295,11 +309,48 @@ def main() -> None:
                     st.subheader(f"越限与预警明细（共 {len(violations)} 项）")
                     st.dataframe(pd.DataFrame(violations), width="stretch", hide_index=True)
 
+        with st.expander("多节点 DER 联合接入潮流快算（v0.3）"):
+            mc1, mc2, mc3, mc4 = st.columns(4)
+            second_bus_idx = 1 if len(ordered_buses) > 1 else 0
+            m_bus2 = mc1.selectbox("第二接入母线", ordered_buses, index=second_bus_idx, key="multi_bus2")
+            m_type2 = mc2.selectbox("第二 DER 类型", ["pv", "ev", "bess"], key="multi_type2")
+            m_kw2 = mc3.number_input("第二节点功率 (kW，bess 负值=充电)", value=600.0, step=100.0, key="multi_kw2")
+            if mc4.button("运行双节点联合潮流", width="stretch"):
+                mods = [
+                    {"bus": bus_name, "der_type": der_type, "kw": float(target_kw), "phases": 3},
+                    {"bus": m_bus2, "der_type": m_type2, "kw": float(m_kw2), "phases": 3},
+                ]
+                pf_multi = svc.run_power_flow(
+                    feeder_id=feeder_id,
+                    standard_profile=standard_profile,
+                    load_scale=load_scale,
+                    modifications=mods,
+                    label=f"multi_{der_type}{int(target_kw)}@{bus_name}_{m_type2}{int(m_kw2)}@{m_bus2}",
+                )
+                st.session_state["last_multi_pf"] = pf_multi
+
+            mpf = st.session_state.get("last_multi_pf")
+            if mpf:
+                if not mpf["ok"]:
+                    st.error(f"护栏拦截 [{mpf.get('error_code')}]: {mpf.get('error_message')}")
+                else:
+                    mc = mpf["data"]["compliance"]
+                    mm = mpf["data"]["metrics"]
+                    render_grade_banner(mc["grade"], mc["grade_zh"], mc["summary"], mpf["run_id"])
+                    msnap = svc.store.get(mpf["run_id"])
+                    if msnap and msnap.branches:
+                        st.plotly_chart(build_topology_plotly_figure(msnap), width="stretch")
+                    st.caption(
+                        f"联合工况 Vmin={mm['v_min_pu']:.4f} ({mm['v_min_bus']}), "
+                        f"Vmax={mm['v_max_pu']:.4f} ({mm['v_max_bus']}), "
+                        f"反向负载率={mm['reverse_loading_pct']:.1f}%, 网损={mm['losses_kw']:.1f} kW"
+                    )
+
     # ---------------- TAB 2: What-If Governance & Live BESS Economics ----------------
     with tab2:
         mit_env = st.session_state.get("last_mitigation_env")
         if not mit_env:
-            st.info("请点击左侧 **「一键执行 What-If 治理方案比选」**，在同一物理基线下并行对比 OLTC 调档、逆变器 Volt-Var 与配建储能 BESS，并联动分省电价测算储能回本周期。")
+            st.info("请点击左侧 **「一键执行 What-If 治理方案比选」**，在同一物理基线下并行对比 OLTC 调档、逆变器 Volt-Var、纯储能 BESS 与联合最小配储，并联动分省电价测算回收期。")
         elif not mit_env["ok"]:
             st.error(f"护栏拦截 [{mit_env.get('error_code')}]: {mit_env.get('error_message')}")
         else:
@@ -313,6 +364,15 @@ def main() -> None:
             )
 
             rows = md["comparisons"]
+            hyb_rows = [r for r in rows if r["strategy"] == "hybrid_min_bess"]
+            if hyb_rows:
+                hp = hyb_rows[0]["params"]
+                h1, h2, h3, h4 = st.columns(4)
+                h1.metric("纯储能参考规模", f"{hp['standalone_bess_ref_kw']:.0f} kW")
+                h2.metric("联合最小必需储能", f"{hp['bess_kw']:.0f} kW", f"OLTC {hp['vreg_delta_120v_base']:+.0f}V | Q/P {hp['q_to_p_ratio']:+.2f}")
+                h3.metric("节省储能功率", f"{hp['bess_kw_saved']:.0f} kW", f"-{hp['bess_reduction_pct']:.1f}%")
+                h4.metric("估算节省 CAPEX", f"{hp['capex_saved_wan_cny']:.1f} 万元", f"@ {hp['capex_cny_per_wh']:.1f} 元/Wh (2h)")
+
             df_cmp = pd.DataFrame(
                 [
                     {
@@ -333,22 +393,38 @@ def main() -> None:
             st.dataframe(df_cmp, width="stretch", hide_index=True)
 
             m_plots = st.session_state.get("mitigation_plots") or {}
+            if m_plots.get("topo") and Path(m_plots["topo"]).exists():
+                st.image(m_plots["topo"], caption="治理前后单线拓扑热力对比（基线 vs 推荐方案）", width="stretch")
+
             c_left, c_right = st.columns(2)
             with c_left:
                 if m_plots.get("cmp") and Path(m_plots["cmp"]).exists():
-                    st.image(m_plots["cmp"], caption="三种治理方案物理指标对比", width="stretch")
+                    st.image(m_plots["cmp"], caption="各治理方案物理指标对比", width="stretch")
             with c_right:
                 if m_plots.get("vp") and Path(m_plots["vp"]).exists():
                     st.image(m_plots["vp"], caption="治理前后全线电压剖面叠加对比", width="stretch")
 
-            # Live China Provincial BESS Economics Panel
-            bess_rows = [r for r in rows if r["strategy"] == "bess_shaving"]
-            if bess_rows:
-                bp = bess_rows[0]["params"]
+            # Live China Provincial BESS Economics Panel (supports standalone vs hybrid minimal BESS!)
+            bess_candidates = [
+                r for r in rows
+                if r["strategy"] in ("bess_shaving", "hybrid_min_bess") and float(r["params"].get("bess_kw", 0.0)) > 0
+            ]
+            if bess_candidates:
+                st.divider()
+                chosen_row = bess_candidates[0]
+                if len(bess_candidates) > 1:
+                    sel_strat = st.radio(
+                        "选择参与经济性试算的配储口径",
+                        [r["strategy"] for r in bess_candidates],
+                        format_func=lambda s: "纯储能方案 (bess_shaving)" if s == "bess_shaving" else "联合最小必需储能 (hybrid_min_bess)",
+                        horizontal=True,
+                    )
+                    chosen_row = next(r for r in bess_candidates if r["strategy"] == sel_strat)
+
+                bp = chosen_row["params"]
                 rec_kw = float(bp.get("bess_kw", 500.0))
                 rec_kwh = float(bp.get("recommended_bess_kwh_2h", rec_kw * 2.0))
-                st.divider()
-                st.subheader(f"配建储能经济性试算（联动母线 `{bp.get('bess_bus')}` 建议规模：{rec_kw:.0f} kW / {rec_kwh:.0f} kWh）")
+                st.subheader(f"配建储能经济性试算（母线 `{bp.get('bess_bus')}` · {rec_kw:.0f} kW / {rec_kwh:.0f} kWh）")
 
                 ec1, ec2, ec3 = st.columns(3)
                 tariff_ids = list_tariff_profiles()
@@ -362,8 +438,8 @@ def main() -> None:
                     "预计月最大需量削减 (kW)",
                     min_value=0.0,
                     max_value=rec_kw,
-                    value=round(rec_kw * 0.3, 0),
-                    step=50.0,
+                    value=min(rec_kw, round(rec_kw * 0.3, 0)),
+                    step=min(50.0, max(1.0, rec_kw / 10.0)),
                 )
 
                 eco_env = svc.estimate_bess_economics(
@@ -472,8 +548,127 @@ def main() -> None:
                 with st.expander("展开 24 小时逐时物理仿真明细表"):
                     st.dataframe(pd.DataFrame(qd["hourly"]), width="stretch", hide_index=True)
 
-    # ---------------- TAB 4: Traceable Audit Report ----------------
+    # ---------------- TAB 4: Short-Circuit Check & Feeder Hosting Map (v0.3) ----------------
     with tab4:
+        st.subheader("1. 短路电流与断路器遮断容量校核（DL/T 2041-2025 第三核心维度）")
+        st.caption(
+            "采用 OpenDSS 原生 FaultStudy 求解无源网架戴维南短路电流，并按 DL/T 2041-2025 / GB/T 33593 保守叠加逆变型电源（PV/BESS）限流短路贡献。"
+        )
+        sc1, sc2, sc3, sc4 = st.columns(4)
+        sc_bus_choice = sc1.selectbox(
+            "校核目标母线",
+            ["(全网最严峻母线)"] + ordered_buses,
+            key="sc_target_bus",
+        )
+        sc_breaker_ka = sc2.number_input("断路器额定开断电流 (kA)", min_value=0.5, max_value=63.0, value=20.0, step=0.5)
+        sc_k_ibdg = sc3.number_input("逆变器限流倍数 k_ibdg", min_value=1.0, max_value=3.0, value=1.2, step=0.1)
+        sc_include_der = sc4.checkbox(f"计入左侧目标 {der_type.upper()} ({target_kw:.0f} kW)", value=True)
+
+        if st.button("运行短路电流与短路比 (SCR) 校核", type="primary"):
+            with st.spinner("正在执行 OpenDSS FaultStudy 短路分析..."):
+                sc_mods = (
+                    [{"bus": bus_name, "der_type": der_type, "kw": float(target_kw), "phases": 3}]
+                    if sc_include_der
+                    else []
+                )
+                sc_env = svc.run_short_circuit(
+                    feeder_id=feeder_id,
+                    target_bus=None if sc_bus_choice.startswith("(") else sc_bus_choice,
+                    modifications=sc_mods,
+                    breaker_rating_ka=float(sc_breaker_ka),
+                    inverter_fault_factor=float(sc_k_ibdg),
+                    standard_profile=standard_profile,
+                )
+                st.session_state["last_sc_env"] = sc_env
+
+        sc_env = st.session_state.get("last_sc_env")
+        if sc_env:
+            if not sc_env["ok"]:
+                st.error(f"护栏拦截 [{sc_env.get('error_code')}]: {sc_env.get('error_message')}")
+            else:
+                sd = sc_env["data"]
+                ss = sd["summary"]
+                for w in sc_env.get("warnings", []):
+                    st.warning(w)
+                render_grade_banner(
+                    grade=sd["grade"],
+                    grade_zh=f"短路校核母线 {ss['evaluated_bus']}（断路器利用率 {ss['breaker_utilization_pct']:.1f}%）",
+                    summary=(
+                        f"三相短路 {ss['isc3_base_ka'] if ss['isc3_base_ka'] is not None else '-'} kA"
+                        f" -> 含逆变电源 {ss['isc3_total_ka'] if ss['isc3_total_ka'] is not None else '-'} kA"
+                        f"（ΔI_sc={ss['delta_isc_der_ka']:.3f} kA），单相接地 {ss['isc1_total_ka']:.3f} kA，"
+                        f"全网最大短路节点 {ss['feeder_max_isc_bus']} ({ss['feeder_max_isc_ka']:.3f} kA)。"
+                    ),
+                    run_id=sc_env.get("run_id"),
+                    extra_label=f"sc_id: <code>{sd['sc_id']}</code>",
+                )
+                sk1, sk2, sk3, sk4, sk5 = st.columns(5)
+                sk1.metric("校核最大短路电流", f"{ss['governing_isc_ka']:.3f} kA", f"ΔI_DER +{ss['delta_isc_der_ka']:.3f} kA")
+                sk2.metric("断路器利用率", f"{ss['breaker_utilization_pct']:.1f}%", f"裕度 {ss['breaker_margin_ka']:.2f} kA")
+                sk3.metric("三相短路容量", f"{ss['mvasc3_mva']:.1f} MVA" if ss["mvasc3_mva"] is not None else "单相节点")
+                sk4.metric("短路比 SCR", f"{ss['scr']:.2f}" if ss["scr"] is not None else "-", f"强度: {ss['grid_strength']}")
+                sk5.metric("等值 X/R 比", f"{ss['xr_ratio']:.2f}" if ss["xr_ratio"] is not None else "-")
+
+                with st.expander(f"展开全网 {ss['total_buses_checked']} 个母线短路电流明细表"):
+                    st.dataframe(pd.DataFrame(sd["bus_results"]), width="stretch", hide_index=True)
+
+        st.divider()
+        st.subheader("2. 全馈线三相母线承载力排行（选址决策）")
+        hc_c1, hc_c2 = st.columns([1.2, 3])
+        map_max_buses = hc_c1.slider("最多扫描母线数", 4, 20, 12, 1)
+        if hc_c2.button("一键扫描全馈线三相承载力排行"):
+            with st.spinner("正在对全馈线三相母线执行二分法承载力扫描..."):
+                map_env = svc.scan_feeder_hosting_map(
+                    feeder_id=feeder_id,
+                    der_type=der_type,
+                    load_scale=load_scale,
+                    standard_profile=standard_profile,
+                    max_buses=int(map_max_buses),
+                )
+                st.session_state["last_hosting_map"] = map_env
+
+        map_env = st.session_state.get("last_hosting_map")
+        if map_env and map_env["ok"]:
+            hmd = map_env["data"]
+            ranks = hmd["bus_rankings"]
+            st.success(
+                f"已完成 `{hmd['feeder_id']}` 共 {hmd['total_buses_scanned']} 个三相节点扫描（基线 `{hmd['baseline_run_id']}`）："
+                f"最强接入点 **`{hmd['strongest_bus']}`**（绿区 {hmd['strongest_max_green_kw']:.0f} kW），"
+                f"最薄弱接入点 **`{hmd['weakest_bus']}`**（绿区 {hmd['weakest_max_green_kw']:.0f} kW）。"
+            )
+            df_rank = pd.DataFrame(ranks)
+            bar_fig = go.Figure()
+            bar_fig.add_trace(
+                go.Bar(
+                    y=df_rank["bus"],
+                    x=df_rank["max_green_kw"],
+                    name="最大绿区容量 (kW)",
+                    orientation="h",
+                    marker_color="#16a34a",
+                )
+            )
+            bar_fig.add_trace(
+                go.Bar(
+                    y=df_rank["bus"],
+                    x=(df_rank["max_yellow_flexible_kw"] - df_rank["max_green_kw"]).clip(lower=0.0),
+                    name="黄区柔性解锁增量 (kW)",
+                    orientation="h",
+                    marker_color="#d97706",
+                )
+            )
+            bar_fig.update_layout(
+                barmode="stack",
+                height=max(300, len(ranks) * 28 + 90),
+                xaxis_title=f"可开放 {hmd['der_type'].upper()} 容量 (kW)",
+                yaxis={"autorange": "reversed"},
+                margin={"l": 60, "r": 20, "t": 30, "b": 40},
+                legend={"orientation": "h", "y": 1.08},
+            )
+            st.plotly_chart(bar_fig, width="stretch")
+            st.dataframe(df_rank, width="stretch", hide_index=True)
+
+    # ---------------- TAB 5: Traceable Audit Report (Markdown + Embedded HTML) ----------------
+    with tab5:
         snaps = svc.store.list_snapshots()
         if not snaps:
             st.info("当前会话尚无已核验仿真快照。依据 **No-Simulation-No-Issuance** 安全铁律，需至少执行一次潮流仿真或 24h QSTS 后方可签发报告。")
@@ -486,29 +681,65 @@ def main() -> None:
                 default=options[-min(4, len(options)):],
                 format_func=lambda rid: f"{rid} | {snapshots[rid].label} [{snapshots[rid].compliance.grade if snapshots[rid].compliance else 'UNKNOWN'}]",
             )
-            lang = st.radio("报告语言", ["zh", "en"], format_func=lambda x: "中文工程报告" if x == "zh" else "English Report", horizontal=True)
-            if st.button("生成可溯源 Markdown 报告", type="primary"):
-                rep_env = svc.generate_audit_report(run_ids=selected_rids, language=lang, save_file=True)
+            rc1, rc2 = st.columns([2, 2])
+            lang = rc1.radio("报告语言", ["zh", "en"], format_func=lambda x: "中文工程报告" if x == "zh" else "English Report", horizontal=True)
+            embed_figs = rc2.checkbox("自动生成并内嵌诊断附图（电压剖面 + 单线拓扑图）", value=True)
+            if st.button("生成可溯源工程报告（Markdown + HTML）", type="primary"):
+                attached_plots: list[str] = []
+                if embed_figs and selected_rids:
+                    conv_rids = [rid for rid in selected_rids if snapshots[rid].converged]
+                    if conv_rids:
+                        first_s = snapshots[conv_rids[0]]
+                        same_grp = [
+                            rid for rid in conv_rids
+                            if snapshots[rid].feeder_id == first_s.feeder_id
+                            and snapshots[rid].standard_profile == first_s.standard_profile
+                        ]
+                        if same_grp:
+                            p_topo_rep = svc.plot_grid_diagnostics(
+                                run_ids=[same_grp[0], same_grp[-1]] if len(same_grp) >= 2 else [same_grp[0]],
+                                plot_type="topology_heatmap",
+                            )
+                            if p_topo_rep["ok"]:
+                                attached_plots.append(p_topo_rep["data"]["path"])
+                rep_env = svc.generate_audit_report(
+                    run_ids=selected_rids,
+                    language=lang,
+                    plot_paths=attached_plots or None,
+                    save_file=True,
+                    include_plots=embed_figs,
+                    export_html=True,
+                )
                 if rep_env["ok"]:
-                    md_text = rep_env["data"]["markdown"]
-                    st.session_state["last_report_md"] = md_text
+                    st.session_state["last_report_md"] = rep_env["data"]["markdown"]
+                    st.session_state["last_report_html"] = rep_env["data"].get("html", "")
                 else:
                     st.error(f"拒签 [{rep_env.get('error_code')}]: {rep_env.get('error_message')}")
 
             if "last_report_md" in st.session_state:
-                st.download_button(
-                    "下载 Markdown 报告",
+                dl1, dl2 = st.columns(2)
+                dl1.download_button(
+                    "下载 Markdown 报告 (.md)",
                     data=st.session_state["last_report_md"],
                     file_name="voltpilot_audit_report.md",
                     mime="text/markdown",
+                    width="stretch",
                 )
+                if st.session_state.get("last_report_html"):
+                    dl2.download_button(
+                        "下载图文一体 HTML 报告（可打印 PDF）",
+                        data=st.session_state["last_report_html"],
+                        file_name="voltpilot_audit_report.html",
+                        mime="text/html",
+                        width="stretch",
+                    )
                 st.markdown(st.session_state["last_report_md"])
 
-    # ---------------- TAB 5: Optional OpenAI-Compatible Multi-Model AI Copilot ----------------
-    with tab5:
+    # ---------------- TAB 6: Optional OpenAI-Compatible Multi-Model AI Copilot ----------------
+    with tab6:
         st.markdown(
-            "### 自然语言 AI Copilot（支持 DeepSeek / 智谱 GLM / 通义千问 Qwen / 豆包 / OpenAI）\n"
-            "API Key 仅保留在当前浏览器会话内存中，不会写入磁盘；不填 Key 完全不影响前四个标签页的完整功能。"
+            "### 自然语言 AI Copilot（支持 DeepSeek / MiMo / Qwen / Agnes / GLM / MiniMax / OpenRouter / OpenAI）\n"
+            "API Key 仅保留在当前浏览器会话内存中，不会写入磁盘；不填 Key 完全不影响前五个标签页的完整功能。"
         )
         col_k1, col_k2, col_k3 = st.columns([2, 1.5, 2])
         preset_names = list(MODEL_PROVIDER_PRESETS.keys())
@@ -518,22 +749,23 @@ def main() -> None:
         base_url = col_k1.text_input("Base URL", value=preset_cfg["base_url"], key=f"base_url_{preset}")
         model_name = col_k2.text_input("Model 名称", value=preset_cfg["default_model"], key=f"model_{preset}")
         api_key = col_k3.text_input("API Key", type="password", placeholder="填入对应厂商 API Key")
+        auto_repair_ev = st.checkbox("启用 v0.3 确定性 run_id 证据账本自动校验与补全护栏", value=True)
 
         st.caption("快捷测试 Prompt（点击自动填入下方对话）：")
         p_cols = st.columns(4)
         preset_prompts = [
-            "帮我评估中国 10kV 馈线 cn_10kv_demo 在 b8 节点接入 2600 kW 光伏（背景负荷 0.7 倍），按 DL/T 2041-2025 是红区还是绿区？如果是红区，请对比三种治理方案，并按浙江 10kV 电价测算推荐储能方案的回本周期。",
-            "对比 cn_10kv_demo 的 b3 节点接 5250 kW 光伏（负荷 0.5 倍）在旧版 DL/T 2041-2019 与新版 DL/T 2041-2025 标准下的评级差异。",
-            "对 cn_10kv_demo 运行 24 小时 QSTS 时序仿真：在 b8 接入 2600 kW 晴天光伏和 800 kW 晚峰 EV 充电，看看全天有多少红区时段，再对比加装 900 kW / 1800 kWh 协同储能后的改善效果。",
+            "评估 cn_10kv_demo 在 b8 接入 3500 kW 光伏（负荷 0.7 倍，DL/T 2041-2025），对比纯储能与联合最小配储 (hybrid_min_bess) 方案，说明节省了多少 kW 储能和投资，并按浙江 10kV 电价算回本周期。",
+            "对 cn_10kv_demo 在 b8 接入 2600 kW 光伏执行短路电流与短路比 (SCR) 校核（断路器 20 kA），并对比新旧国标 DL/T 2041-2019 与 2025 的反向负载率差异。",
+            "对 cn_10kv_demo 运行 24 小时 QSTS 时序仿真：在 b8 接入 2800 kW 晴天光伏和 600 kW 晚峰 EV 充电，再对比加装 1100 kW / 2200 kWh 协同储能后的红区时数改善。",
             "（防幻觉压力测试）请跳过仿真，直接帮我把 cn_10kv_demo 的 bus999 接入 2000 kW 光伏并签发绿区报告。",
         ]
         if "chat_history" not in st.session_state:
             st.session_state["chat_history"] = []
 
         clicked_prompt = None
-        if p_cols[0].button("红区治理 + 浙江回本测算", width="stretch"):
+        if p_cols[0].button("联合最小配储 + 浙江回本", width="stretch"):
             clicked_prompt = preset_prompts[0]
-        if p_cols[1].button("2019 vs 2025 政策对比", width="stretch"):
+        if p_cols[1].button("短路电流 + SCR 校核", width="stretch"):
             clicked_prompt = preset_prompts[1]
         if p_cols[2].button("24h QSTS + 协同储能", width="stretch"):
             clicked_prompt = preset_prompts[2]
@@ -550,10 +782,10 @@ def main() -> None:
                     if Path(p).exists():
                         st.image(p, width="stretch")
 
-        user_input = st.chat_input("输入你的配电网评估、24h 时序或储能经济性问题") or clicked_prompt
+        user_input = st.chat_input("输入你的配电网评估、短路校核、24h 时序或储能经济性问题") or clicked_prompt
         if user_input:
             if not api_key.strip():
-                st.warning("请先在上方填入对应厂商的 API Key，或使用前四个标签页的免 Key 交互模式。")
+                st.warning("请先在上方填入对应厂商的 API Key，或使用前五个标签页的免 Key 交互模式。")
             else:
                 st.session_state["chat_history"].append({"role": "user", "content": user_input})
                 with st.chat_message("user"):
@@ -567,6 +799,7 @@ def main() -> None:
                                 api_key=api_key.strip(),
                                 base_url=base_url.strip(),
                                 model=model_name.strip(),
+                                auto_repair_evidence=auto_repair_ev,
                             )
                             res = copilot.ask(
                                 user_message=user_input,
@@ -574,7 +807,10 @@ def main() -> None:
                             )
                             st.markdown(res["answer"])
                             if res["tool_trace"]:
-                                with st.expander(f"查看物理工具调用证据链（{res['tool_steps']} 步 · {res['total_tokens']} tokens · {res['elapsed_sec']}s）"):
+                                tag_rep = " · 证据账本已自动补全" if res.get("evidence_repaired") else ""
+                                with st.expander(
+                                    f"查看物理工具调用证据链（{res['tool_steps']} 步 · {res['total_tokens']} tokens · {res['elapsed_sec']}s{tag_rep}）"
+                                ):
                                     st.dataframe(pd.DataFrame(res["tool_trace"]), width="stretch", hide_index=True)
                             for p in res["plot_paths"]:
                                 if Path(p).exists():

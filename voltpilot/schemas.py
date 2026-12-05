@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 GradeLevel = Literal["GREEN", "YELLOW", "RED", "UNKNOWN"]
 DERType = Literal["pv", "ev", "bess"]
-MitigationStrategy = Literal["oltc_tap", "volt_var", "bess_shaving"]
+MitigationStrategy = Literal["oltc_tap", "volt_var", "bess_shaving", "hybrid_min_bess"]
 
 
 class DERModification(BaseModel):
@@ -46,6 +46,20 @@ class BusVoltageSummary(BaseModel):
     v_max_pu: float
     v_mean_pu: float
     unbalance_pct: float | None = None
+
+
+class BranchFlowSummary(BaseModel):
+    """Per-branch (line or transformer) topology edge and thermal loading summary."""
+
+    name: str
+    kind: Literal["line", "transformer"] = "line"
+    bus1: str
+    bus2: str
+    phases: int = 3
+    loading_pct: float = 0.0
+    current_amps: float | None = None
+    norm_amps: float | None = None
+    length_km: float | None = None
 
 
 class ComplianceResult(BaseModel):
@@ -104,6 +118,8 @@ class RunSnapshot(BaseModel):
     metrics: PowerFlowMetrics
     compliance: ComplianceResult | None = None
     bus_voltages: list[BusVoltageSummary] = Field(default_factory=list)
+    branches: list[BranchFlowSummary] = Field(default_factory=list)
+    bus_coords: dict[str, tuple[float, float]] = Field(default_factory=dict)
     assumptions: list[str] = Field(default_factory=list)
 
 

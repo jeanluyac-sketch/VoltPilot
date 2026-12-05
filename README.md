@@ -5,14 +5,16 @@
 ### Physics-Grounded AI Copilot & MCP Infrastructure for New Power Systems
 **面向新型电力系统的物理可信配电网 AI 决策工作台与标准 MCP 底座**
 
+[![CI](https://github.com/zcsnrgkh8c-ux/VoltPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/zcsnrgkh8c-ux/VoltPilot/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![OpenDSS Engine](https://img.shields.io/badge/Physics-OpenDSS-0f766e)](voltpilot/engine.py)
-[![MCP 2.x Native](https://img.shields.io/badge/Protocol-MCP%20Native-6d28d9)](voltpilot/mcp_server.py)
+[![MCP 2.x Native](https://img.shields.io/badge/Protocol-MCP%2011%20Tools-6d28d9)](voltpilot/mcp_server.py)
 [![CN Standards](https://img.shields.io/badge/Standards-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20ANSI%20C84.1-dc2626)](voltpilot/standards_data/)
 [![AI Evals](https://img.shields.io/badge/7--Model%20Live%20Eval-Bare%2017%E2%80%9321%25%20%E2%86%92%20VoltPilot%20up%20to%20100%25%20%7C%2042%2F42%20L4%20Traps-16a34a)](evals/leaderboard.md)
+[![Eval v2](https://img.shields.io/badge/Eval%20v2-40%2F40%20Verified%20(10%20Traps)-0284c7)](evals/cases_v2.jsonl)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b.svg)](LICENSE)
 
-[**🇨🇳 阅读完整中文介绍页 (README_zh.md)**](README_zh.md) · [**📋 Product Requirements (PRD)**](docs/PRD.md) · [**🧪 24-Case AI Eval Suite**](evals/cases_v1.jsonl) · [**📄 Sample Audit Report**](docs/assets/sample_audit_report_zh.md)
+[**🇨🇳 阅读完整中文介绍页 (README_zh.md)**](README_zh.md) · [**📋 Product Requirements (PRD)**](docs/PRD.md) · [**🧪 Eval v1 (24 Cases)**](evals/cases_v1.jsonl) · [**🧪 Eval v2 (40 Cases)**](evals/cases_v2.jsonl) · [**📄 Sample Audit Report**](docs/assets/sample_audit_report_zh.md)
 
 </div>
 
@@ -39,10 +41,10 @@ While existing power-system MCP repositories focus on headless CLI wrappers and 
 | :--- | :---: | :--- |
 | **China Grid Policy & Standards** | US ANSI only / None | **China-Native + Global Dual-Mode YAML Engine**: `DL/T 2041-2025` (flexible Red/Yellow/Green), legacy `DL/T 2041-2019` (80% hard cap for policy delta analysis), `GB/T 12325` (±7%), `GB/T 15543` (exact symmetrical-component negative-sequence unbalance 2%/4%), and `US ANSI C84.1` (±5%) |
 | **Built-in Benchmark Feeders** | US IEEE feeders only | **Chinese 50 Hz 10 kV Rural/Suburban Feeder (`cn_10kv_demo`)** using realistic `YJV22-3×150` / `LGJ-120` / `LGJ-70` conductor models + **IEEE 13 / 34 / 123** |
-| **Decision-Ready Governance** | Raw snapshot voltages only | **Automated What-If Mitigation Matrix**: side-by-side comparison of **OLTC Tap**, **Inverter Volt-Var**, and **BESS Shaving**, quantifying `RED → GREEN` rescue & loss tradeoffs |
-| **Safety & Anti-Hallucination** | Prompt-only / None | **Hard Code-Level Guardrails**: deterministic interception of `INVALID_BUS`, `PHASE_MISMATCH`, `NON_CONVERGED`, and unverified reports (`NO_SIMULATION_EVIDENCE` / `INVALID_RUN_ID`) |
-| **Product Experience (Dual-Mode)** | CLI / JSON only | **Zero-Key Streamlit Workbench** (instant GUI simulation, charts & audit export without any API key) **+ Optional OpenAI-Compatible AI Copilot + Standard MCP Server** |
-| **Quantifiable AI Quality** | None | **24-Case Stratified Eval Suite (`L1–L4`)**, including 6 adversarial hallucination traps + Bare LLM vs. VoltPilot-Grounded benchmark runner |
+| **Decision-Ready Governance** | Raw snapshot voltages only | **Automated What-If & Hybrid Matrix**: side-by-side comparison of **OLTC Tap**, **Inverter Volt-Var**, **BESS Shaving**, and **`hybrid_min_bess` (OLTC + Volt-Var + binary-searched minimal BESS)** with CAPEX savings |
+| **Safety & Anti-Hallucination** | Prompt-only / None | **Hard Code-Level Guardrails**: deterministic interception of `INVALID_BUS`, `PHASE_MISMATCH`, `NON_CONVERGED`, `NO_SIMULATION_EVIDENCE`, `INVALID_RUN_ID`, `DSS_SANDBOX_VIOLATION`, and `INVALID_TARIFF_PROFILE` |
+| **Product Experience (Dual-Mode)** | CLI / JSON only | **Zero-Key 6-Tab Streamlit Workbench** (interactive Plotly single-line topology heatmap, 24h QSTS, short-circuit, HTML report export) **+ Optional Multi-Model AI Copilot + 11-Tool MCP Server** |
+| **Quantifiable AI Quality** | None | **Dual Eval Suites**: 24-case `v1` (7-model live leaderboard) + **40-case `v2` (`L1–L5`, 10 adversarial traps)** + deterministic `run_id` Evidence Ledger harness |
 
 ---
 
@@ -67,7 +69,7 @@ On `cn_10kv_demo` (tail bus `b8`, **2,600 kW PV**, midday `load_scale = 0.7`, `c
 | Rank | Strategy | Grade Transition | Voltage Range (p.u.) | Reverse Loading | Active Losses | Physical & Economic Tradeoff |
 | :-: | :--- | :---: | :---: | ---: | ---: | :--- |
 | Baseline | Unmitigated `pv_2600kW@b8` | **🔴 RED** (`overvoltage`) | `1.0165 – 1.0711` | `20.4%` | `139.4 kW` | Exceeds `GB/T 12325` `+7%` limit |
-| **#1** | **Distributed BESS (`910 kW / 1820 kWh`)** | `RED → GREEN` 🟢 | `1.0145 – 1.0536` | **`9.0%`** | **`76.2 kW`** | Cuts voltage rise, reverse flow & losses (−45%) simultaneously; pre-wired for v1.0 provincial tariff IRR plugin |
+| **#1** | **Distributed BESS (`910 kW / 1820 kWh`)** | `RED → GREEN` 🟢 | `1.0145 – 1.0536` | **`9.0%`** | **`76.2 kW`** | Cuts voltage rise, reverse flow & losses (−45%) simultaneously; linked directly to 4-province TOU tariff IRR calculator |
 | **#2** | **Substation OLTC Tap (`-4 V` setpoint)** | `RED → GREEN` 🟢 | `0.9912 – 1.0475` | `20.4%` | `145.9 kW` | Zero new hardware CAPEX, but cannot reduce substation reverse active power |
 | **#3** | **Inverter Volt-Var (`-858 kvar`)** | `RED → GREEN` 🟢 | `1.0070 – 1.0414` | `19.6%` | `185.3 kW` | Leverages existing inverter reactive headroom (`pf ≥ 0.90`), at the cost of +33% copper losses |
 
@@ -96,24 +98,43 @@ On `cn_10kv_demo` (tail bus `b8`, **2,600 kW PV**, midday `load_scale = 0.7`, `c
   <img src="docs/assets/demo_qsts_24h.png" alt="24-Hour QSTS Time-Series & SOC" width="92%" />
 </p>
 
+### Flagship `v0.3` Showcase: Topology Heatmap, Hybrid Minimal-BESS, Short-Circuit & Feeder Map
+- **Hybrid Minimal-BESS (`cn_10kv_demo @ b8`, `3,500 kW` PV, `load_scale = 0.7`, `include_hybrid=True`)**: Severe overvoltage reaches **`1.1051 p.u.`** (`RED`, max line `80.97%`). **Every single standalone strategy stalls at `YELLOW`**, whereas coordinated **`hybrid_min_bess`** (`OLTC -4V` + `Volt-Var Q/P=-0.20` + binary-searched **`480 kW / 960 kWh` BESS**) is the **only option restoring `RED → GREEN`** (`79.95%` max line loading) — cutting BESS sizing **`1,750 → 480 kW` (`−72.6%`)** and saving **`2.54M CNY` (`254.0 万元`) CAPEX** (`@ 1.0 CNY/Wh`, 2h):
+
+| Strategy | Grade Transition | Voltage Range (p.u.) | Reverse Loading | Max Line | Losses (kW) | BESS (kW / kWh) | CAPEX (10k CNY) |
+| :--- | :---: | :---: | ---: | ---: | ---: | :---: | ---: |
+| Baseline (`3500 kW@b8`) | **🔴 RED** | `1.0274 – 1.1051` | `35.7%` | `80.97%` | `255.4` | — | — |
+| **#1 Hybrid Min-BESS (`hybrid_min_bess`)** | **`RED → GREEN` 🟢** | **`0.9893 – 1.0404`** | `29.4%` | **`79.95%`** | `258.9` | **`480 / 960`** | **`96.0` (−254.0)** |
+| #2 Standalone BESS (`bess_shaving`) | `RED → YELLOW` 🟡 | `1.0163 – 1.0623` | **`14.7%`** | **`54.14%`** | **`104.6`** | `1,750 / 3,500` | `350.0` |
+| #3 OLTC Tap (`-8V`) | `RED → YELLOW` 🟡 | `0.9527 – 1.0356` | `35.4%` | `86.65%` | `292.7` | — | `0.0` |
+| #4 Inverter Volt-Var (`-1540 kvar`) | `RED → YELLOW` 🟡 | `1.0149 – 1.0528` | `33.6%` | `93.86%` | `385.8` | — | `0.0` |
+
+<p align="center">
+  <img src="docs/assets/demo_topology_heatmap.png" alt="Before vs After Single-Line Topology Heatmap" width="98%" />
+</p>
+
+- **Short-Circuit & SCR Screening (`run_short_circuit`)**: Completes the **third `DL/T 2041-2025` compliance pillar** (thermal + voltage + short-circuit) via OpenDSS `FaultStudy` + conservative inverter current limiting (`k=1.2` per `GB/T 33593`). With `2,600 kW` PV @ `b8`, head bus `b0_sub` rises `3.581 → 3.761 kA` (`ΔI = +0.180 kA`, `SCR = 23.85`, `GREEN` at `20 kA` / **`RED` `108.5%`** at legacy `3.5 kA` breaker), while weak rural tail `b8` sits at `0.975 → 1.155 kA` (**`SCR = 6.49`**).
+- **Feeder Hosting Map (`scan_feeder_hosting_map`)**: Scans all **13 MV buses** of `cn_10kv_demo` (`load_scale=0.7`): strongest is **`b9` (`4,600.8 kW` green)** on the `LGJ-120` industrial lateral (slightly higher than `b0_sub` `4,469.8 kW` due to local load/losses attenuating substation reverse flow), weakest is rural tail **`b8` (`2,010.9 kW`, `overvoltage`)** — a **`2.29×`** spatial hosting spread.
+- **Self-Contained HTML Audit Report**: `generate_audit_report(..., include_plots=True, export_html=True)` produces print-to-PDF-ready HTML with base64-embedded PNG figures and XSS-safe escaping.
+
 ---
 
-## 5. System Architecture
+## 5. System Architecture (`v0.3`)
 
 ```mermaid
 flowchart LR
     subgraph Clients["Dual-Mode Interfaces"]
-        UI["Streamlit Workbench\n(Zero-Key GUI + Optional AI Chat)"]
+        UI["6-Tab Streamlit Workbench\n(Zero-Key GUI + Plotly Topology + AI Chat)"]
         MCP["MCP Clients\n(Claude / Cursor / Codex)"]
-        EVAL["24-Case AI Eval Suite\n(L1–L4 Benchmarks)"]
+        EVAL["Dual AI Eval Suites\n(v1 24-Case + v2 40-Case L1–L5)"]
     end
 
-    subgraph Core["VoltPilot Physics & Governance Core (6 Atomic Tools)"]
-        SVC["VoltPilotService\n(Unified Envelope & Guardrails)"]
-        ENG["OpenDSSEngine\n(Dedicated Thread-Safe Worker + RunStore)"]
-        STD["Configurable Standards Engine\n(DL/T 2041-2025/2019 · GB/T 12325/15543 · ANSI)"]
-        GOV["Hosting Capacity & What-If Governance\n(OLTC · Volt-Var · BESS)"]
-        REP["Diagnostics Plotter & Traceable Report\n(No run_id -> Refusal)"]
+    subgraph Core["VoltPilot Physics & Governance Core (11 Atomic Tools + 2 Resources)"]
+        SVC["VoltPilotService\n(Envelope · DSS Sandbox · Evidence Ledger)"]
+        ENG["OpenDSSEngine\n(Single-Thread Worker · FaultStudy · RunStore)"]
+        STD["Standards & Tariffs YAML Engine\n(DL/T 2041 · GB/T 12325/15543 · 4-Province TOU)"]
+        GOV["Hosting / Hybrid Min-BESS / 24h QSTS / SC\n(±1 kW Binary Search · Feeder Map)"]
+        REP["Topology Heatmap & MD/HTML Reports\n(No run_id -> Refusal)"]
     end
 
     UI --> SVC
@@ -126,16 +147,18 @@ flowchart LR
     GOV --> ENG
 ```
 
-### The 9 Atomic Tools (Shared by MCP, Streamlit & Copilot — `v0.2`)
+### The 11 Atomic Tools (Shared by MCP, Streamlit & Copilot — `v0.3`)
 1. `load_feeder` — Inspect valid buses, voltage bases, regulators, and recommended DER candidate buses (built-in or custom).
 2. `run_power_flow` — Execute deterministic OpenDSS snapshot solve, evaluate compliance, and issue an immutable `run_id`.
 3. `evaluate_der_hosting` — Grade `GREEN / YELLOW / RED`, locate dominant bottlenecks, and compute **±1 kW exact binary-search** Green & Yellow hosting limits (invariant to coarse sweep step).
-4. `compare_mitigations` — Benchmark `oltc_tap`, `volt_var`, and `bess_shaving` on the same `base_run_id` with ranked engineering tradeoffs.
-5. `plot_grid_diagnostics` — Render traceable diagnostic charts (`voltage_profile`, `mitigation_compare`, `hosting_curve`, `qsts_24h`).
-6. `generate_audit_report` — Emit bilingual (`zh` / `en`) Markdown engineering audit reports strictly verified against `RunStore` snapshots.
+4. `compare_mitigations` — Benchmark `oltc_tap`, `volt_var`, `bess_shaving`, and optional **`hybrid_min_bess`** (with CAPEX savings) on the same `base_run_id`.
+5. `plot_grid_diagnostics` — Render traceable diagnostic charts (`voltage_profile`, `mitigation_compare`, `hosting_curve`, `qsts_24h`, **`topology_heatmap`**).
+6. `generate_audit_report` — Emit bilingual (`zh` / `en`) Markdown and **self-contained base64 HTML** engineering audit reports strictly verified against `RunStore` snapshots.
 7. `run_qsts_24h` — Run deterministic 24-hour QSTS OpenDSS time-series simulation (`00:00–23:00`) with typical Chinese load/PV/EV curves and cyclic peak-aware BESS dispatch.
-8. `register_custom_feeder` — Sandbox-validate (blocks `System`/`DOSCmd`/path-traversal directives), compile, and dynamically register user-supplied `.dss` feeders.
+8. `register_custom_feeder` — Sandbox-validate (returns dedicated `DSS_SANDBOX_VIOLATION` on shell/path-escape directives), compile, and dynamically register user-supplied `.dss` feeders.
 9. `estimate_bess_economics` — Compute TOU arbitrage + demand-charge savings, static payback years, and 10-year IRR across Chinese provincial 10 kV tariffs (`zhejiang_10kv`, `guangdong_10kv`, `jiangsu_10kv`, `yunnan_10kv`).
+10. `run_short_circuit` — *(v0.3)* OpenDSS `FaultStudy` 3-phase/SLG short-circuit current, conservative IBDG fault increment, SCR, and breaker interrupting capacity check.
+11. `scan_feeder_hosting_map` — *(v0.3)* Multi-bus 3-phase hosting capacity ranking from strongest to weakest bus for DER siting.
 
 ---
 
@@ -158,6 +181,11 @@ Rather than relying on cherry-picked demos, VoltPilot ships with a **24-case str
 <p align="center">
   <img src="docs/assets/eval_leaderboard.png" alt="VoltPilot 7-Model AI Eval Leaderboard" width="96%" />
 </p>
+<p align="center">
+  <img src="docs/assets/eval_pareto.png" alt="VoltPilot Accuracy vs Latency vs Token Pareto Distribution" width="90%" />
+</p>
+
+> **New in `v0.3` — `Eval v2` (40 Cases) & Deterministic `run_id` Evidence Ledger Harness**: To break the 100% ceiling on `v1`, [evals/cases_v2.jsonl](evals/cases_v2.jsonl) expands to **40 cases** (`6 L1 + 6 L2 + 6 L3 + 10 L4 security/adversarial traps + 12 L5 extended cases` covering multi-DER, hybrid min-BESS, 24h QSTS, 4-province economics, short-circuit, and hosting maps), verified **40/40 = 100%** deterministically ([evals/ground_truth_summary_v2.json](evals/ground_truth_summary_v2.json)). Addressing Finding #4 below, [voltpilot/copilot.py](voltpilot/copilot.py) introduces deterministic `run_id` Evidence Ledger verification & sync (toggleable via `--no-evidence-harness` for transparent ablation; fabricated IDs remain hard-refused as `INVALID_RUN_ID`).
 
 ### Key Engineering & Product Findings
 1. **Bare LLMs fail on grid physics**: Across all 7 models, ungrounded numeric accuracy is only **`0.0% – 2.4%`**. Their `16.7%–20.8%` bare pass rates come purely from refusing obvious `L4` trap prompts.
@@ -194,20 +222,21 @@ python -m streamlit run app/streamlit_app.py --server.fileWatcherType none
 }
 ```
 
-### Run Tests & 24-Case AI Evals
+### Run Tests & AI Evals (`v1` 24-Case / `v2` 40-Case)
 ```bash
-# Unit, integration & guardrail tests
+# Unit, integration, guardrail & Streamlit AppTest suite (39/39 passing)
 pytest -v
 
-# Zero-key verification of all 24 deterministic benchmarks & 6 adversarial traps
-python evals/run_eval.py --mode verify-ground-truth
+# Zero-key ground-truth verification (v1: 24 cases, v2: 40 cases incl. 10 traps)
+python evals/run_eval.py --mode verify-ground-truth --suite v1
+python evals/run_eval.py --mode verify-ground-truth --suite v2
 
-# Optional: Bare LLM vs. VoltPilot-Grounded LLM benchmark
-python evals/run_eval.py --mode compare-llm \
-  --base-url https://api.deepseek.com \
-  --model deepseek-flash \
-  --api-key YOUR_API_KEY
+# Optional: Bare LLM vs. VoltPilot-Grounded LLM benchmark (--no-evidence-harness for ablation)
+python evals/run_eval.py --mode compare-llm --suite v2 \
+  --provider deepseek --api-key YOUR_API_KEY
 ```
+
+*(Ready for one-click deployment on **Streamlit Community Cloud** using included `requirements.txt`, `.streamlit/config.toml`, and entrypoint `app/streamlit_app.py`.)*
 
 ---
 
@@ -215,23 +244,25 @@ python evals/run_eval.py --mode compare-llm \
 
 VoltPilot follows a unified **Grid Physics → Time-Series Dynamics → Energy Economics** architecture:
 - **v0.1 (Shipped)**: OpenDSS physics core + 4 built-in feeders (`cn_10kv_demo`, `ieee13`, `ieee34`, `ieee123`) + China/US configurable compliance (`DL/T 2041-2025/2019`, `GB/T 12325`, `GB/T 15543`, `ANSI C84.1`) + 6 MCP tools + Dual-mode Streamlit workbench + 24-case AI Eval suite (`deepseek-flash` verified).
-- **v0.2 (Current · Shipped)**:
-  - **Binary-search ±1 kW exact hosting capacity refinement** (eliminating coarse `step_kw` boundary mismatch);
-  - **24-hour QSTS time-series engine (`run_qsts_24h`)** with peak-aware cyclic BESS dispatch & 3-panel visualization;
-  - **Sandboxed custom `.dss` feeder upload** (`register_custom_feeder`, blocking shell/path-escape directives);
-  - **China 4-province 10 kV BESS economics engine** (`estimate_bess_economics`: Zhejiang / Guangdong / Jiangsu / Yunnan TOU + demand charge + IRR);
-  - **Multi-provider Eval & Leaderboard** (`--provider deepseek | glm | qwen | doubao | openai` + `evals/build_leaderboard.py`).
-- **v0.3 / v1.0 (Next)**: Multi-model live leaderboard (GLM / Qwen / DeepSeek / GPT side-by-side), short-circuit & harmonic (`GB/T 14549`) checks, optional `pandapower` backend adapter, and multi-day/annual tariff + rolling MPC storage optimization.
+- **v0.2 (Shipped)**: Binary-search `±1 kW` exact hosting capacity + 24h QSTS time-series engine + sandboxed custom `.dss` upload + China 4-province 10 kV BESS economics + **7-model × 24-case live Eval leaderboard** (`168` paired = `336` live runs).
+- **v0.3 (Current · Flagship Release)**:
+  - **Short-circuit & SCR screening (`run_short_circuit`)** via OpenDSS `FaultStudy` + `GB/T 33593` inverter current limiting (`DL/T 2041-2025` third pillar);
+  - **Hybrid coordinated mitigation (`hybrid_min_bess`)** optimizing `OLTC + Volt-Var` before binary-searching minimal residual BESS (`−72.6%` BESS / `2.54M CNY` CAPEX saved on severe `3,500 kW` case);
+  - **Single-line topology heatmaps** (static before/after Matplotlib + interactive hoverable Plotly) & **feeder-wide hosting map (`scan_feeder_hosting_map`)**;
+  - **Self-contained HTML audit reports** with base64-embedded figures (print-to-PDF ready);
+  - **`Eval v2` (40 cases, `L1–L5`) + deterministic `run_id` Evidence Ledger harness + Accuracy/Latency/Token Pareto chart**;
+  - **GitHub Actions CI** (Python `3.11`/`3.12`, pytest, `v1`/`v2` ground truth, secret scan) & **Streamlit Community Cloud deploy config**.
+- **v0.4 / v1.0 (Next)**: Live multi-model runs on 40-case `Eval v2` + harness ablation board, harmonic distortion (`GB/T 14549`) checks, optional `pandapower` backend adapter, and 8,760-hour annual rolling optimization.
 
 ---
 
 ## 9. Current Limitations & Community Feedback
 
-**VoltPilot is currently at `v0.2` (active open-source iteration)**, and we stay transparent about remaining engineering boundaries:
+**VoltPilot is currently at `v0.3` (active open-source iteration)**, and we stay transparent about remaining engineering boundaries:
 
-- **Simulation scope**: v0.2 covers steady-state snapshots and typical-day 24h QSTS hourly series, but does not yet include 8,760-hour annual stochastic simulation, short-circuit fault calculations, or harmonic distortion (`GB/T 14549`) screening.
+- **Simulation scope**: `v0.3` covers steady-state snapshots, 24h QSTS hourly series, and `FaultStudy` short-circuit screening, but does not yet include 8,760-hour annual stochastic simulation or harmonic distortion (`GB/T 14549`) screening.
 - **Regional tariff & standard nuances**: Provincial grid companies update proxy-purchase TOU prices monthly and customize `DL/T 2041-2025` enforcement details; all standards (`voltpilot/standards_data/`) and tariffs (`voltpilot/tariffs_data/`) are editable YAML templates for local calibration.
-- **Multi-model leaderboard expansion**: 7 diverse models (`168` paired evaluations) are completed on `v0.2`; slower long-reasoning models (`glm-4.6v`, `kimi-k2.5`) exceeded our 900s wall-time cap and can be benchmarked incrementally via `--resume`.
+- **Benchmarking scope**: The 7-model live leaderboard above reflects `v1` 24-case paired evaluations (`168` pairs = `336` live runs); the expanded 40-case `Eval v2` suite is 100% deterministically verified (`40/40`), with live multi-model `v2` & long-reasoning (`glm-4.6v`, `kimi-k2.5`) runs supported incrementally via `--resume`.
 
 I will keep updating VoltPilot continuously. **Power system engineers, students, researchers, and AI builders are warmly welcome to open an Issue, start a Discussion, or submit a PR**—whether to point out modeling flaws, contribute provincial tariff/standard YAML templates, or suggest new workflows!
 

@@ -1,4 +1,4 @@
-"""Standard Model Context Protocol (MCP) server exposing VoltPilot v0.2's 9 deterministic tools."""
+"""Standard Model Context Protocol (MCP) server exposing VoltPilot v0.3's 11 deterministic tools."""
 
 from __future__ import annotations
 
@@ -111,18 +111,23 @@ def compare_mitigations(
     base_run_id: str,
     strategies: list[str] | None = None,
     bess_kw: float | None = None,
+    include_hybrid: bool = False,
+    capex_cny_per_wh: float = 1.0,
 ) -> dict[str, Any]:
     """Run What-If governance comparison on an existing run_id snapshot.
 
-    Compares up to 3 engineering strategies on the identical baseline:
+    Compares up to 4 engineering strategies on the identical baseline:
       - 'oltc_tap': Substation OLTC / regulator voltage setpoint optimization
       - 'volt_var': Smart inverter reactive absorption/injection (up to pf=0.90)
       - 'bess_shaving': Distributed BESS absorption/discharge (DL/T 2041-2025 unlock)
+      - 'hybrid_min_bess': Coordinated OLTC + Volt-Var + binary-searched minimum residual BESS with CAPEX savings
     """
     return _service.compare_mitigations(
         base_run_id=base_run_id,
         strategies=strategies,  # type: ignore[arg-type]
         bess_kw=bess_kw,
+        include_hybrid=include_hybrid,
+        capex_cny_per_wh=capex_cny_per_wh,
     )
 
 
@@ -135,8 +140,8 @@ def plot_grid_diagnostics(
     """Render diagnostic PNG plots strictly from verified run_id or qsts_id snapshots.
 
     Args:
-        run_ids: List of verified run_ids (for 'voltage_profile', 'mitigation_compare', 'hosting_curve').
-        plot_type: One of 'voltage_profile', 'mitigation_compare', 'hosting_curve', or 'qsts_24h'.
+        run_ids: List of verified run_ids (for 'voltage_profile', 'mitigation_compare', 'hosting_curve', 'topology_heatmap').
+        plot_type: One of 'voltage_profile', 'mitigation_compare', 'hosting_curve', 'qsts_24h', or 'topology_heatmap'.
         qsts_id: Optional verified QSTS ID when plot_type='qsts_24h'.
     """
     return _service.plot_grid_diagnostics(run_ids=run_ids, plot_type=plot_type, qsts_id=qsts_id)
@@ -148,8 +153,9 @@ def generate_audit_report(
     language: str = "zh",
     plot_paths: list[str] | None = None,
     include_plots: bool = False,
+    export_html: bool = False,
 ) -> dict[str, Any]:
-    """Generate a traceable Markdown engineering audit report strictly from verified run_ids.
+    """Generate a traceable Markdown (and optional self-contained HTML) audit report from verified run_ids.
 
     Enforces No-Simulation-No-Issuance and validates the evidence behind attached plots.
     """
@@ -159,6 +165,7 @@ def generate_audit_report(
         plot_paths=plot_paths,
         save_file=True,
         include_plots=include_plots,
+        export_html=export_html,
     )
 
 
@@ -247,6 +254,52 @@ def estimate_bess_economics(
         capex_cny_per_wh=capex_cny_per_wh,
         demand_shave_kw=demand_shave_kw,
         compare_all_provinces=compare_all_provinces,
+    )
+
+
+@mcp.tool()
+def run_short_circuit(
+    feeder_id: str = "cn_10kv_demo",
+    target_bus: str | None = None,
+    modifications: list[dict[str, Any]] | None = None,
+    breaker_rating_ka: float = 20.0,
+    inverter_fault_factor: float = 1.2,
+    standard_profile: str = "cn_dlt2041_2025",
+) -> dict[str, Any]:
+    """Run deterministic OpenDSS FaultStudy short-circuit current, breaker margin, and SCR screening.
+
+    Completes the DL/T 2041-2025 third compliance pillar alongside voltage deviation and thermal loading,
+    modeling inverter-based DER fault current conservatively with factor k_ibdg (default 1.2x rated current).
+    """
+    return _service.run_short_circuit(
+        feeder_id=feeder_id,
+        target_bus=target_bus,
+        modifications=modifications,
+        breaker_rating_ka=breaker_rating_ka,
+        inverter_fault_factor=inverter_fault_factor,
+        standard_profile=standard_profile,
+    )
+
+
+@mcp.tool()
+def scan_feeder_hosting_map(
+    feeder_id: str = "cn_10kv_demo",
+    der_type: str = "pv",
+    load_scale: float = 0.7,
+    standard_profile: str = "cn_dlt2041_2025",
+    buses: list[str] | None = None,
+    max_buses: int = 12,
+    tol_kw: float = 5.0,
+) -> dict[str, Any]:
+    """Scan 3-phase DER hosting capacity across feeder buses and rank from strongest to weakest."""
+    return _service.scan_feeder_hosting_map(
+        feeder_id=feeder_id,
+        der_type=der_type,
+        load_scale=load_scale,
+        standard_profile=standard_profile,
+        buses=buses,
+        max_buses=max_buses,
+        tol_kw=tol_kw,
     )
 
 
