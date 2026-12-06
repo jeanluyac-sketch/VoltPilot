@@ -13,9 +13,9 @@ from voltpilot.schemas import BusVoltageSummary, ComplianceResult, GradeLevel, P
 STANDARDS_DIR = Path(__file__).parent / "standards_data"
 
 GRADE_ZH_MAP: dict[GradeLevel, str] = {
-    "GREEN": "绿区（承载力充裕，可即报即接）",
-    "YELLOW": "黄区（承载力受限，需柔性调控或配储）",
-    "RED": "红区（承载力不足/越限，需治理后接入）",
+    "GREEN": "绿区（当前断面合规，仍须结合晚峰/24h时序/短路复核）",
+    "YELLOW": "黄区（当前断面预警/受限，需柔性调控、配储或进一步复核）",
+    "RED": "红区（当前断面越限，需治理并复核跨工况后再接入）",
     "UNKNOWN": "无法判定（潮流未收敛或缺少物理证据）",
 }
 

@@ -2,13 +2,13 @@
 
 # ⚡ VoltPilot
 
-### 面向新型电力系统的物理可信配电网 AI 决策工作台与标准 MCP 底座
-**Physics-Grounded AI Copilot & MCP Infrastructure for New Power Systems**
+### 面向配电网 DER 接入初筛、反例复核与教学实验的物理可信 MCP 工作台
+**Physics-Grounded Distribution Grid Screening, Cross-Regime Review & MCP Workbench**
 
 [![CI](https://github.com/zcsnrgkh8c-ux/VoltPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/zcsnrgkh8c-ux/VoltPilot/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![OpenDSS 确定性物理引擎](https://img.shields.io/badge/物理引擎-OpenDSS-0f766e)](voltpilot/engine.py)
-[![标准 MCP 协议](https://img.shields.io/badge/AI%20协议-MCP%2011%20Tools-6d28d9)](voltpilot/mcp_server.py)
+[![标准 MCP 协议](https://img.shields.io/badge/AI%20协议-MCP%2013%20Tools-6d28d9)](voltpilot/mcp_server.py)
 [![中国最新配网国标](https://img.shields.io/badge/国标合规-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20GB%2FT%2015543-dc2626)](voltpilot/standards_data/)
 [![7 模型实测榜单](https://img.shields.io/badge/7%20模型实测榜单-裸模型%2017%E2%80%9321%25%20%E2%86%92%20VoltPilot%20最高%20100%25%20%7C%2042%2F42%20防幻觉-16a34a)](evals/leaderboard.md)
 [![Eval v2](https://img.shields.io/badge/Eval%20v2%2040%E9%A2%98-4%20%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%2020--22.5%25%20%E2%86%92%20100%25%20%7C%20%2B7.5%25%20Harness-0284c7)](evals/leaderboard_v2.md)
@@ -120,25 +120,52 @@
 
 - **短路电流与短路比校核（`run_short_circuit`，补齐 `DL/T 2041-2025` 第三核心维度）**：基于 OpenDSS 原生 `FaultStudy` 与 `GB/T 33593` 逆变器限流口径（`k=1.2`）：`cn_10kv_demo` 在 `b8` 接 `2,600 kW` 光伏时，首端 `b0_sub` `I_sc3` `3.581 → 3.761 kA`（`ΔI=+0.180 kA`，`SCR=23.85` 强电网；`20 kA` 开关 `GREEN / 19.0%`，`3.5 kA` 老旧开关触发 `RED / 108.5%`）；末端 `b8` `I_sc3` `0.975 → 1.155 kA`（`SCR=6.49` 中等偏弱）。
 - **全馈线三相母线承载力排行（`scan_feeder_hosting_map`）**：扫描 `cn_10kv_demo` 全部 **13 个** 中压母线（负荷 `0.7x`），最强接入点为工业支线 **`b9`（绿区 `4,600.8 kW`）**（因支线网损与就地负荷略微削减倒送主变功率，反超首端 `b0_sub` 的 `4,469.8 kW`），最薄弱为农网末端 **`b8`（`2,010.9 kW`，过电压受限）**，同馈线空间承载力相差 **`2.29×`**。
-- **图文一体 HTML 工程报告导出**：`generate_audit_report(..., include_plots=True, export_html=True)` 自动将验证过的诊断图以 Base64 内嵌至独立 HTML 文件，浏览器打印即可导出带完整 `run_id` 证据链的 PDF 交付件。
+- **图文一体 HTML 工程报告导出**：`generate_audit_report(..., include_plots=True, export_html=True)` 自动将验证过的诊断图以 Base64 内嵌至独立 HTML 文件，浏览器打印即可导出带完整 `run_id`、`.dss` SHA-256 与参数来源标签的 PDF 交付件。
+
+### `v0.4` 复核级重构：从“盲目给排名”转向“跨工况反例复核 + 耦合收益 + 持久化账本”
+在外部深度工程评审后，`v0.4` 直接修复了早期版本最核心的 **4 个产品/工程硬伤**：
+1. **收回“单一第一名”，改为多目标决策矩阵（`rankings_by_objective`）**：不再把 `182` 万元储能仅因单时刻网损更低就硬排在 `0` 元 OLTC 调档前面。以 `2,600 kW` 光伏（`b8`, `0.7x`）为例，工具显式标出目标冲突：`lowest_capex` / `balanced` 首选 **`oltc_tap`（`0.0` 万元）**，`lowest_loss` / `lowest_reverse_loading` 首选 **`bess_shaving`（`182.0` 万元）**，并附带各方案专属待核查证据清单；单断面 `GREEN` 文案同步收敛为“当前断面合规，仍须结合晚峰/24h时序/短路复核”。
+2. **跨工况反例复核与翻转边界（`review_proposal`）**：自动补算日落后晚峰（`PV=0, 1.35x`）、极轻载（`0.40x`）、负荷翻转二分边界、24h 储能 SOC 饱和与短路比，输出四栏复核卡：
+
+| 被复核方案（原午间 `0.70x`） | 极轻载 `0.40x` | 晚峰 `1.35x (PV=0)` | 绿区负荷区间 (二分) | 24h 晴天 SOC 复核 | 复核结论 |
+| :--- | :---: | :---: | :---: | :--- | :---: |
+| `2.6 MW` OLTC `-4V`（`0` 万 · `GREEN`） | `GREEN` (`1.0488`) | **`YELLOW` (`0.9386`, 欠压)** | `0.40 – 1.40x`（晚峰上限 **`1.23x`**） | — | 有条件通过 |
+| `2.6 MW` 纯储能 `910 kW`（`182` 万 · `GREEN`） | **`RED` (`1.0745`, 过压)** | `GREEN` (`0.9636`) | **`0.68 – 1.40x`（裕度仅 0.02）** | `14:00/15:00` 满电 **`90.0%`**（6h 黄区） | **反例推翻** |
+| `3.5 MW` OLTC `-8V`（`0` 万 · `YELLOW`） | `YELLOW` (`1.0483`, 线载预警) | **`RED` (`0.9049 < 0.93`)** | — | — | **反例推翻** |
+
+3. **`QSTS → 储能经济性` 真实耦合（双口径对照）**：传入 `qsts_id` 后直接按 OpenDSS 24h 治压充放电曲线（`1,100 kW / 2,200 kWh`，日均 `0.72` 次等效循环，含日末 SOC 漂移中性校正，不含需量假设）核算真实逐时套利收益，量化“并网治压义务的机会成本”*（注：下表按网购分时零售电价计价；若表后弃光按零成本/上网电价核算，收益将相应改善）*：
+
+| 省份 (`1.1 MW / 2.2 MWh` · 220 万元) | 理想纯套利上限 (万元/年) | 履行 24h 治压后实际收益 (万元/年) | 治压机会成本 (万元/年) | 收益保留率 | 纯套利静态回收期 (理想 → 实际) |
+| :--- | ---: | ---: | ---: | ---: | :---: |
+| **浙江 (`zhejiang_10kv`)** | `108.16` | **`15.95`** | `92.22` | `14.7%` | `2.10` → **`17.39` 年** |
+| **广东 (`guangdong_10kv`)** | `101.22` | **`−6.60`** *(午间峰/尖充电)* | `107.82` | `−6.5%` | `2.25` → **无法回本** |
+| **江苏 (`jiangsu_10kv`)** | `92.67` | **`24.27`** | `68.40` | `26.2%` | `2.46` → **`10.49` 年** |
+| **云南 (`yunnan_10kv`)** | `51.27` | **`12.58`** | `38.68` | `24.5%` | `4.59` → **`23.70` 年** |
+
+<p align="center">
+  <img src="docs/assets/demo_v04_review.png" alt="VoltPilot v0.4 跨工况反例复核与 QSTS 耦合双口径收益" width="98%" />
+</p>
+
+4. **SQLite 持久化账本 + 防篡改 JSON 证据包 + 版本差异（`diff_runs`）**：`RunStore` 与 `QSTSStore` 默认落盘至 SQLite（重启不丢 `run_id` / `qsts_id`），记录 `.dss` 文件 SHA-256 与参数来源标签（`measured` 实测 / `assumed` 假设 / `default` 默认），支持导出/导入带 SHA-256 完整性校验的 JSON 证据包，并通过 `diff_runs` 一键定位“为何这版结论从红变黄”。
 
 ---
 
-## 四、系统架构与 11 个核心原子工具（`v0.3`）
+## 四、系统架构与 13 个核心原子工具（`v0.4`）
 
 ```mermaid
 flowchart LR
     subgraph Entry["双模交互与协议入口"]
-        UI["Streamlit 6 标签工作台\n(免 Key 交互 + Plotly 拓扑 + AI 对话)"]
+        UI["Streamlit 6 标签复核工作台\n(免 Key 交互 + Plotly 拓扑 + AI 对话)"]
         MCP["标准 MCP 客户端\n(Claude / Cursor / Codex)"]
         EVAL["双代 AI Eval 评测\n(v1 24题 + v2 40题 · L1–L5)"]
     end
 
-    subgraph Core["VoltPilot 物理可信引擎 (11 大原子工具 + 2 资源)"]
+    subgraph Core["VoltPilot 物理可信引擎 (13 大原子工具 + 2 资源)"]
         SVC["VoltPilotService\n(统一信封 · 沙箱校验 · run_id 证据账本)"]
-        ENG["OpenDSSEngine\n(单线程亲和 OpenDSS · FaultStudy · RunStore)"]
+        ENG["OpenDSSEngine\n(单线程亲和 OpenDSS · FaultStudy · SQLite RunStore)"]
         STD["可配置国标与电价引擎\n(DL/T 2041 · GB/T 12325/15543 · 四省 TOU)"]
-        GOV["承载力 / 联合治理 / 24h QSTS / 短路\n(±1 kW 二分 · Hybrid Min-BESS · 全网排行)"]
+        GOV["承载力 / 多目标治理 / 24h QSTS / 短路\n(±1 kW 二分 · Hybrid Min-BESS · 耦合经济性)"]
+        REV["反例复核 / 版本 Diff / 证据包\n(review_proposal · diff_runs · SHA-256)"]
         REP["拓扑热力图 & Markdown/HTML 报告\n(无 run_id 一律拒签)"]
     end
 
@@ -147,9 +174,11 @@ flowchart LR
     EVAL --> SVC
     SVC --> ENG
     SVC --> GOV
+    SVC --> REV
     SVC --> REP
     ENG --> STD
     GOV --> ENG
+    REV --> ENG
 ```
 
 | # | 工具名 | 核心工程职责 | 防幻觉护栏 |
@@ -162,9 +191,11 @@ flowchart LR
 | 6 | `generate_audit_report` | 生成带快照索引与标准声明的中/英文 **Markdown + 图文一体 HTML** 报告 | **无有效 `run_id` 强制触发拒签** |
 | 7 | `run_qsts_24h` | 运行 24 小时典型日准稳态时序仿真（含中国负荷/光伏/EV 曲线与循环 SOC 储能调度） | 记录最严峻时段 `run_id` 并统计红/黄/绿小时数 |
 | 8 | `register_custom_feeder` | 支持上传自定义 `.dss` 馈线并自动编译求解注册 | **沙箱硬拦截返回 `DSS_SANDBOX_VIOLATION`** |
-| 9 | `estimate_bess_economics` | 对接浙江/广东/江苏/云南 10 kV 两部制分时电价，测算套利/需量收益、回收期与 IRR | 未知电价返回 `INVALID_TARIFF_PROFILE` |
+| 9 | `estimate_bess_economics` | 测算四省 10 kV 两部制分时收益；**`v0.4` 支持传入 `qsts_id` 耦合真实 24h 治压逐时收益** | 未知电价返回 `INVALID_TARIFF_PROFILE` |
 | 10 | `run_short_circuit` | `v0.3` OpenDSS `FaultStudy` 三相/单相短路电流、逆变器限流增量、`SCR` 与断路器裕度校核 | 校核母线存在性与开断电流阈值 |
 | 11 | `scan_feeder_hosting_map` | `v0.3` 全馈线三相母线二分法承载力排行（强→弱），辅助新能源/快充站选址 | 仅允许合法三相节点，绑定基线 `run_id` |
+| 12 | `review_proposal` | `v0.4` 跨工况反例复核（晚峰 `PV=0` 欠压、极轻载、负荷翻转二分、24h SOC 饱和与短路比） | 每个反例均落盘生成独立 `run_id` |
+| 13 | `diff_runs` | `v0.4` 对比两版持久化快照，定位 `.dss` 哈希、标准阈值、负荷倍率、DER 或治理差异 | 严格校验两版 `run_id` 存在性 |
 
 ---
 
@@ -244,7 +275,7 @@ python -m streamlit run app/streamlit_app.py --server.fileWatcherType none
 
 ### 4. 运行单元测试与 AI Eval 评测（`v1` 24 题 / `v2` 40 题）
 ```powershell
-# 全量单元测试、国标验证、MCP 契约、40 题评分契约与 Streamlit 冒烟检查（40/40 通过）
+# 全量单元测试、国标验证、MCP 契约、持久化/复核与 Streamlit 冒烟检查（47/47 通过）
 pytest -v
 
 # 免 Key 核验 Eval v1（24 题）与 Eval v2（40 题，含 10 道安全/对抗陷阱）
@@ -264,24 +295,23 @@ VoltPilot 的愿景不是停留在静态玩具脚本，而是构建面向新型�
 
 - **v0.1（已发布）**：OpenDSS 稳态物理核心 + 4 条中/美内置馈线 + 中美可配置国标（DL/T 2041-2025/2019、GB/T 12325、GB/T 15543、ANSI C84.1）+ 6 个标准 MCP Tool + 免 Key 双模工作台 + 24 题防幻觉 Eval 套件。
 - **v0.2（已发布）**：二分法 `±1 kW` 精确承载力边界 + 24 小时 QSTS 时序引擎 + 沙箱化自定义 `.dss` 上传 + 中国四省 10 kV 储能经济性引擎 + **7 大模型 × 24 题横向实测榜单**（`168` 组配对 = `336` 次在线推理）。
-- **v0.3（当前版本 · 平衡旗舰版）**：
-  - **短路电流与短路比 (`SCR`) 校核（`run_short_circuit`）**：补齐 `DL/T 2041-2025` 第三核心维度（热稳定 + 电压偏差 + 短路电流）；
-  - **联合治理最小配储（`hybrid_min_bess`）**：`OLTC + Volt-Var` 优先降压 + 二分法求最小补缺储能，重度过电压工况省配储 **`72.6%`（`254.0 万元`）**；
-  - **单线拓扑热力图（Matplotlib 静态对照 + Plotly 交互悬停）** 与 **全馈线三相承载力排行（`scan_feeder_hosting_map`）**；
-  - **图文一体独立 HTML 报告导出**（Base64 内嵌诊断图，浏览器直接打印 PDF）；
-  - **`Eval v2`（40 题 L1–L5）+ 确定性 `run_id` 证据账本 Harness + 准确率/时延/Token 帕累托图**；
-  - **GitHub Actions CI 流水线**（Python 3.11/3.12 自动测试、Eval 真值校验、密钥扫描）与 **Streamlit Cloud 一键部署配置**。
-- **v0.4 / v1.0（下一阶段）**：40 题 `Eval v2` 全量多模型在线实测 + Harness 消融榜单、谐波畸变（`GB/T 14549`）校核、可选 `pandapower` 后端适配器与 8,760 小时全年滚动优化。
+- **v0.3（已发布）**：短路电流与 `SCR` 校核（`run_short_circuit`）+ 联合治理最小配储（`hybrid_min_bess`，省配储 `72.6%`）+ 静态/Plotly 单线拓扑热力图 + 全馈线排行 + Base64 内嵌 HTML 报告 + `Eval v2`（40 题 × 4 模型实测）与 Evidence Harness 消融 + GitHub Actions CI。
+- **v0.4（当前版本 · 复核级重构）**：
+  - **多目标决策矩阵（`rankings_by_objective`）与诚实单断面文案**（显式揭示 CAPEX vs 网损冲突，不再硬给唯一排名）；
+  - **跨工况反例复核引擎（`review_proposal`）**：自动补算晚峰欠压（`PV=0`）、极轻载、负荷翻转二分边界、24h SOC 饱和与短路比，输出四栏复核卡；
+  - **`QSTS → 储能经济性` 真实耦合**（量化理想纯套利上限 vs 履行午间治压义务后的机会成本）；
+  - **SQLite 持久化证据账本 + `.dss` SHA-256 + 参数来源标签（`measured/assumed/default`）+ 防篡改 JSON 证据包 + `diff_runs` 版本差异对比**。
+- **v0.5 / v1.0（下一阶段）**：“裸写 Python 调 OpenDSS 的 Coding Agent vs 调用 VoltPilot MCP” 国标暗坑对照评测、谐波畸变（`GB/T 14549`）校核、可选 `pandapower` 适配器与全年 8,760h 时序。
 
 ---
 
-## 八、当前不足与共创邀请（欢迎指正与提建议）
+## 八、适用边界与当前不足（坦诚说明）
 
-**VoltPilot 目前处于 `v0.3` 持续迭代阶段**，特此坦诚说明当前工程边界：
+**VoltPilot 目前定位为面向“已有 OpenDSS `.dss` 馈线模型”的开源方案初筛、计算书反例复核与高校教学实验台**，而非开箱即用的商业全流程 SaaS：
 
-- **仿真维度仍有扩展空间**：`v0.3` 已覆盖稳态断面、24h QSTS 时序与 `FaultStudy` 短路电流校核，但尚未覆盖 8,760 小时全年随机场景以及电能质量谐波（`GB/T 14549`）校核；
-- **各省电价与导则细则按月浮动**：各地省网公司的代理购电分时单价按月公布、`DL/T 2041-2025` 执行细则因省而异，内置国标（`voltpilot/standards_data/`）与电价（`voltpilot/tariffs_data/`）均以透明 YAML 提供，方便按当地真实口径校准；
-- **在线多模型评测口径说明**：`v1` 24 题主榜已完成 7 大模型（`168` 组配对 = `336` 次推理），`v2` 40 题扩展榜已完成 4 大模型（`160` 组配对 = `320` 次推理，合计 **656 次公开可审计在线推理**）；其余模型与长思考链模型（`glm-4.6v` / `kimi-k2.5`）均支持 `--resume` 断点续跑补齐。
+- **上游建模门槛仍在用户侧**：若仅有厂区地址、屋顶面积与电费单、尚未取得并校准配电馈线 `.dss` 模型，本工具无法自动替代供电局 GIS/CIM 建模工作；内置 `cn_10kv_demo` 仅用于合成演示与教学。
+- **评测基线边界**：现有 656 次公开在线推理对比的是 **「裸 LLM vs VoltPilot MCP」**（证明工具接地与护栏有效），尚未与 **「可写 Python 直接调用 OpenDSS 的通用 Coding Agent」** 做端到端对比。VoltPilot 相对临时脚本的核心价值在于把易出错的国标细则（对称分量 `|V2/V1|`、220V 单相 `+7%/-10%`、`DL/T 2041-2019/2025` 差异、逆变器 `k=1.2` 短路限流）与跨工况反例复核固化为经过单测锁死、版本可追溯的底座。
+- **仿真与电价口径边界**：已覆盖稳态断面、24h 典型日 QSTS 与 `FaultStudy` 短路校核，尚未覆盖 8,760h 全年随机场景与谐波（`GB/T 14549`）；各省代理购电分时单价按月浮动，内置 YAML 模板仅供校准参考。
 
 作为一名电力系统专业学生与能源 AI 开源爱好者，我会持续维护并尽快推进后续版本更新。**非常欢迎电力一线工程师、高校老师同学以及 AI 开发者通过 GitHub Issue / Discussion / Pull Request 批评指正、提出修改意见或分享真实业务需求**——哪怕是一条国标参数纠错、一个更贴近现场的配网工况，或者一句产品体验建议，都会极大帮助这个项目变得更扎实、更好用！
 

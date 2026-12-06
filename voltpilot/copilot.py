@@ -182,6 +182,12 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                         "default": 1.0,
                         "description": "核算联合治理 CAPEX 节省时的储能参考造价 (元/Wh)。",
                     },
+                    "objective": {
+                        "type": "string",
+                        "enum": ["lowest_loss", "lowest_capex", "lowest_reverse_loading", "balanced"],
+                        "default": "lowest_loss",
+                        "description": "默认 lowest_loss；仅当用户明确要求按最低投资(lowest_capex)/最低反向负载(lowest_reverse_loading)/综合平衡(balanced)排序时指定。工具始终同时返回 rankings_by_objective。",
+                    },
                 },
                 "required": ["base_run_id"],
             },
@@ -278,6 +284,10 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "capex_cny_per_wh": {"type": "number", "default": 1.0},
                     "demand_shave_kw": {"type": "number", "default": 0.0},
                     "compare_all_provinces": {"type": "boolean", "default": False},
+                    "qsts_id": {
+                        "type": "string",
+                        "description": "可选：传入已运行的 run_qsts_24h 记录 ID，对比理想纯套利上限与履行午间治压义务后的实际逐时收益。",
+                    },
                 },
                 "required": ["bess_kw"],
             },
@@ -360,6 +370,41 @@ OPENAI_TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "tol_kw": {"type": "number", "default": 5.0},
                 },
                 "required": ["feeder_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "review_proposal",
+            "description": "对已有 run_id 快照执行跨工况反例复核（日落后晚峰欠压、极轻载、负荷翻转二分边界、24h 储能 SOC 饱和与短路比），输出四栏复核卡与下一步最值钱补算建议。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_id": {"type": "string"},
+                    "load_scale_min": {"type": "number", "default": 0.4},
+                    "load_scale_max": {"type": "number", "default": 1.4},
+                    "evening_load_scale": {"type": "number", "default": 1.3},
+                    "check_qsts_soc": {"type": "boolean", "default": True},
+                    "check_short_circuit": {"type": "boolean", "default": True},
+                    "breaker_rating_ka": {"type": "number", "default": 20.0},
+                },
+                "required": ["run_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "diff_runs",
+            "description": "对比两版已核验仿真快照（run_id_a vs run_id_b），定位为何评级或指标发生变化（馈线哈希、标准阈值、负荷倍率、DER 或治理策略差异）。",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "run_id_a": {"type": "string"},
+                    "run_id_b": {"type": "string"},
+                },
+                "required": ["run_id_a", "run_id_b"],
             },
         },
     },
@@ -481,6 +526,10 @@ class VoltPilotCopilot:
         if "bus_rankings" in data and len(data["bus_rankings"]) > 20:
             data["bus_rankings_preview"] = data["bus_rankings"][:10] + data["bus_rankings"][-5:]
             del data["bus_rankings"]
+        if "qsts_coupled" in data and isinstance(data["qsts_coupled"], dict) and "hourly_cashflow" in data["qsts_coupled"]:
+            qc = dict(data["qsts_coupled"])
+            qc.pop("hourly_cashflow", None)
+            data["qsts_coupled"] = qc
         out["data"] = data
         return out
 
@@ -711,6 +760,10 @@ class VoltPilotCopilot:
                     evidence_ids.append(data["base_run_id"])
                 elif name in ("generate_audit_report", "plot_grid_diagnostics") and result["ok"]:
                     evidence_ids.extend(data.get("run_ids", []))
+                elif name == "review_proposal" and result["ok"]:
+                    evidence_ids.extend(data.get("counter_run_ids", []))
+                elif name == "diff_runs" and result["ok"]:
+                    evidence_ids.extend([data.get("run_id_a"), data.get("run_id_b")])
                 for evidence_id in evidence_ids:
                     if evidence_id and evidence_id not in run_ids_touched:
                         run_ids_touched.append(evidence_id)

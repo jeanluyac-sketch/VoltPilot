@@ -9,6 +9,8 @@ from pydantic import BaseModel, Field, model_validator
 GradeLevel = Literal["GREEN", "YELLOW", "RED", "UNKNOWN"]
 DERType = Literal["pv", "ev", "bess"]
 MitigationStrategy = Literal["oltc_tap", "volt_var", "bess_shaving", "hybrid_min_bess"]
+MitigationObjective = Literal["lowest_loss", "lowest_capex", "lowest_reverse_loading", "balanced"]
+ProvenanceLevel = Literal["measured", "assumed", "default"]
 
 
 class DERModification(BaseModel):
@@ -117,6 +119,7 @@ class RunSnapshot(BaseModel):
     run_id: str
     timestamp_utc: str
     feeder_id: str
+    feeder_sha256: str | None = None
     standard_profile: str
     standard_settings: dict[str, Any] | None = None
     label: str
@@ -124,6 +127,7 @@ class RunSnapshot(BaseModel):
     modifications: list[DERModification] = Field(default_factory=list)
     mitigation_applied: str | None = None
     mitigation_params: dict[str, Any] = Field(default_factory=dict)
+    param_provenance: dict[str, ProvenanceLevel] = Field(default_factory=dict)
     converged: bool
     metrics: PowerFlowMetrics
     compliance: ComplianceResult | None = None

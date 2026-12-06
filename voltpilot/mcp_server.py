@@ -1,4 +1,4 @@
-"""Standard Model Context Protocol (MCP) server exposing VoltPilot v0.3's 11 deterministic tools."""
+"""Standard Model Context Protocol (MCP) server exposing VoltPilot v0.4's 13 deterministic tools."""
 
 from __future__ import annotations
 
@@ -113,14 +113,12 @@ def compare_mitigations(
     bess_kw: float | None = None,
     include_hybrid: bool = False,
     capex_cny_per_wh: float = 1.0,
+    objective: str = "lowest_loss",
 ) -> dict[str, Any]:
-    """Run What-If governance comparison on an existing run_id snapshot.
+    """Run multi-objective What-If governance comparison on an existing run_id snapshot.
 
-    Compares up to 4 engineering strategies on the identical baseline:
-      - 'oltc_tap': Substation OLTC / regulator voltage setpoint optimization
-      - 'volt_var': Smart inverter reactive absorption/injection (up to pf=0.90)
-      - 'bess_shaving': Distributed BESS absorption/discharge (DL/T 2041-2025 unlock)
-      - 'hybrid_min_bess': Coordinated OLTC + Volt-Var + binary-searched minimum residual BESS with CAPEX savings
+    Always returns `rankings_by_objective` (lowest_capex, lowest_loss, lowest_reverse_loading, balanced),
+    `decision_note` flagging stakeholder tradeoffs, and scheme-specific `missing_evidence` checklists.
     """
     return _service.compare_mitigations(
         base_run_id=base_run_id,
@@ -128,6 +126,7 @@ def compare_mitigations(
         bess_kw=bess_kw,
         include_hybrid=include_hybrid,
         capex_cny_per_wh=capex_cny_per_wh,
+        objective=objective,  # type: ignore[arg-type]
     )
 
 
@@ -241,10 +240,12 @@ def estimate_bess_economics(
     capex_cny_per_wh: float = 1.0,
     demand_shave_kw: float = 0.0,
     compare_all_provinces: bool = False,
+    qsts_id: str | None = None,
 ) -> dict[str, Any]:
     """Estimate Chinese C&I BESS TOU arbitrage + demand-charge revenue, payback years, and 10-year IRR.
 
-    Supports built-in provincial tariff profiles: zhejiang_10kv, guangdong_10kv, jiangsu_10kv, yunnan_10kv.
+    Optionally pass `qsts_id` to couple economics directly to an OpenDSS 24h QSTS governance dispatch trace,
+    comparing ideal owner arbitrage upper bound vs. grid-obligated dispatch revenue and opportunity cost.
     """
     return _service.estimate_bess_economics(
         bess_kw=bess_kw,
@@ -254,6 +255,7 @@ def estimate_bess_economics(
         capex_cny_per_wh=capex_cny_per_wh,
         demand_shave_kw=demand_shave_kw,
         compare_all_provinces=compare_all_provinces,
+        qsts_id=qsts_id,
     )
 
 
@@ -301,6 +303,38 @@ def scan_feeder_hosting_map(
         max_buses=max_buses,
         tol_kw=tol_kw,
     )
+
+
+@mcp.tool()
+def review_proposal(
+    run_id: str,
+    load_scale_min: float = 0.4,
+    load_scale_max: float = 1.4,
+    evening_load_scale: float = 1.3,
+    check_qsts_soc: bool = True,
+    check_short_circuit: bool = True,
+    breaker_rating_ka: float = 20.0,
+) -> dict[str, Any]:
+    """Run cross-regime falsification checks on a verified snapshot and return a 4-part Reviewer Card.
+
+    Checks post-sunset evening heavy load (PV=0, exposing OLTC undervoltage), extreme light load,
+    exact load_scale flip boundaries via bisection, 24h QSTS battery SOC saturation, and short-circuit SCR.
+    """
+    return _service.review_proposal(
+        run_id=run_id,
+        load_scale_min=load_scale_min,
+        load_scale_max=load_scale_max,
+        evening_load_scale=evening_load_scale,
+        check_qsts_soc=check_qsts_soc,
+        check_short_circuit=check_short_circuit,
+        breaker_rating_ka=breaker_rating_ka,
+    )
+
+
+@mcp.tool()
+def diff_runs(run_id_a: str, run_id_b: str) -> dict[str, Any]:
+    """Compare two persisted or in-memory RunSnapshots and pinpoint input changes behind grade/metric shifts."""
+    return _service.diff_runs(run_id_a=run_id_a, run_id_b=run_id_b)
 
 
 def main() -> None:

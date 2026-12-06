@@ -107,6 +107,134 @@ def _daily_tou_arbitrage_spreads(
     return cycles
 
 
+def _evaluate_qsts_coupled_revenue(
+    qsts_record: dict[str, Any],
+    prices: list[float],
+    bess_kw: float,
+    bess_kwh: float,
+    operating_days_per_year: int,
+    total_capex_cny: float,
+    annual_om_cny: float,
+    annual_demand_saving: float,
+    project_years: int,
+    ideal_annual_tou_rev: float,
+    ideal_payback_years: float | None,
+) -> dict[str, Any]:
+    """Compute realistic TOU economics directly from an OpenDSS-verified 24h QSTS BESS dispatch trace.
+
+    Convention in `qsts_record["hourly"]`:
+      bess_kw < 0 -> charging from grid (cash outflow = |p| * price[h])
+      bess_kw > 0 -> discharging to offset load (cash inflow = p * price[h])
+    Round-trip efficiency loss is already accounted for inside the QSTS SOC energy balance.
+    End-of-day cyclic SOC drift is priced neutrally at mean overnight/flat price to prevent
+    artificial cashflow distortion.
+    """
+    hourly = qsts_record.get("hourly", [])
+    if len(hourly) != 24:
+        raise SimulationError(code="INVALID_QSTS_DATA", message="耦合经济性测算要求 qsts_record 包含完整 24 小时记录。")
+
+    raw_daily_rev = 0.0
+    daily_chg_kwh = 0.0
+    daily_dis_kwh = 0.0
+    evening_dis_kw_max = 0.0
+    hourly_cashflow: list[dict[str, Any]] = []
+    for r in hourly:
+        h = int(r["hour"])
+        p = float(r.get("bess_kw", 0.0))
+        price = float(prices[h])
+        cf = p * price  # negative when charging, positive when discharging
+        raw_daily_rev += cf
+        if p < 0:
+            daily_chg_kwh += abs(p)
+        elif p > 0:
+            daily_dis_kwh += p
+            if 17 <= h <= 22:
+                evening_dis_kw_max = max(evening_dis_kw_max, p)
+        hourly_cashflow.append({
+            "hour": h,
+            "bess_kw": round(p, 2),
+            "price_cny_per_kwh": round(price, 4),
+            "cashflow_cny": round(cf, 2),
+            "bess_soc": r.get("bess_soc"),
+            "grade": r.get("grade"),
+        })
+
+    # Reconcile cyclic start-vs-end SOC drift at conservative valley/median reference price
+    has_pv = any(float(r.get("pv_kw", 0.0)) > 1.0 for r in hourly)
+    cfg_kwh = float(qsts_record.get("config", {}).get("bess_kwh") or bess_kwh)
+    start_soc = 0.25 if has_pv else 0.50
+    end_soc = float(hourly[-1].get("bess_soc", start_soc))
+    soc_drift_kwh = (end_soc - start_soc) * cfg_kwh
+    ref_price = sorted(prices)[6]  # lower-quartile overnight/flat price
+    cyclic_adj_cny = soc_drift_kwh * ref_price
+    adj_daily_rev = raw_daily_rev + cyclic_adj_cny
+
+    annual_tou_rev = adj_daily_rev * operating_days_per_year
+    annual_net_no_demand = annual_tou_rev - annual_om_cny
+    annual_net_with_demand = annual_tou_rev + annual_demand_saving - annual_om_cny
+
+    pb_tou_only = round(total_capex_cny / annual_net_no_demand, 2) if annual_net_no_demand > 0 else None
+    pb_with_demand = round(total_capex_cny / annual_net_with_demand, 2) if annual_net_with_demand > 0 else None
+    irr_with_demand = _compute_irr(total_capex_cny, annual_net_with_demand, project_years)
+    irr_tou_only = _compute_irr(total_capex_cny, annual_net_no_demand, project_years)
+
+    opp_cost_cny = ideal_annual_tou_rev - annual_tou_rev
+    retention_pct = round(100.0 * annual_tou_rev / ideal_annual_tou_rev, 1) if ideal_annual_tou_rev > 1e-6 else None
+    pb_ext = (
+        round(pb_with_demand - ideal_payback_years, 2)
+        if (pb_with_demand is not None and ideal_payback_years is not None)
+        else None
+    )
+
+    qs = qsts_record.get("summary", {})
+    if daily_chg_kwh < 1.0 and daily_dis_kwh < 1.0:
+        conflict_note = "该 24h QSTS 记录中储能未参与充放电（bess_kw=0），耦合套利收益为 0；请先运行带储能的 run_qsts_24h。"
+    elif opp_cost_cny > 0:
+        conflict_note = (
+            f"履行 24h 午间过电压治理义务后，年分时套利收益由理想上限 {ideal_annual_tou_rev / 10000:.2f} 万元"
+            f"降至 {annual_tou_rev / 10000:.2f} 万元（保留 {retention_pct:.1f}%）；"
+            f"差额 {opp_cost_cny / 10000:.2f} 万元/年 即为“并网治压义务的机会成本”，"
+            "在电网规划方与工商业出资方谈调度权/补贴时应显式列明。"
+        )
+    else:
+        conflict_note = "在当前电价曲线下，午间光伏吸纳与晚峰放电与分时峰谷窗口高度吻合，治压与套利协同良好。"
+
+    return {
+        "qsts_id": qsts_record["qsts_id"],
+        "qsts_config_bess_kw": qsts_record.get("config", {}).get("bess_kw"),
+        "qsts_config_bess_kwh": cfg_kwh,
+        "red_hours_remaining": qs.get("red_hours_count"),
+        "yellow_hours_remaining": qs.get("yellow_hours_count"),
+        "daily_charge_kwh": round(daily_chg_kwh, 2),
+        "daily_discharge_kwh": round(daily_dis_kwh, 2),
+        "equivalent_cycles_per_day": qs.get("bess_equivalent_cycles"),
+        "evening_peak_max_discharge_kw": round(evening_dis_kw_max, 2),
+        "soc_drift_kwh": round(soc_drift_kwh, 2),
+        "cyclic_adjustment_cny_per_day": round(cyclic_adj_cny, 2),
+        "daily_tou_revenue_raw_cny": round(raw_daily_rev, 2),
+        "daily_tou_revenue_adjusted_cny": round(adj_daily_rev, 2),
+        "annual_tou_revenue_cny": round(annual_tou_rev, 2),
+        "annual_tou_revenue_wan_cny": round(annual_tou_rev / 10000.0, 2),
+        "annual_net_cashflow_tou_only_wan_cny": round(annual_net_no_demand / 10000.0, 2),
+        "annual_net_cashflow_with_demand_wan_cny": round(annual_net_with_demand / 10000.0, 2),
+        "static_payback_tou_only_years": pb_tou_only,
+        "static_payback_with_demand_years": pb_with_demand,
+        "project_irr_tou_only_pct": irr_tou_only,
+        "project_irr_with_demand_pct": irr_with_demand,
+        "ideal_vs_obligated": {
+            "ideal_annual_tou_wan_cny": round(ideal_annual_tou_rev / 10000.0, 2),
+            "obligated_annual_tou_wan_cny": round(annual_tou_rev / 10000.0, 2),
+            "governance_opportunity_cost_wan_cny_per_yr": round(opp_cost_cny / 10000.0, 2),
+            "tou_revenue_retention_pct": retention_pct,
+            "ideal_payback_years": ideal_payback_years,
+            "obligated_payback_years": pb_with_demand,
+            "payback_extension_years": pb_ext,
+        },
+        "stakeholder_conflict_note": conflict_note,
+        "hourly_cashflow": hourly_cashflow,
+    }
+
+
 def estimate_bess_economics(
     bess_kw: float,
     bess_kwh: float | None = None,
@@ -119,6 +247,7 @@ def estimate_bess_economics(
     om_rate_pct: float = 1.5,
     project_years: int = 10,
     demand_shave_kw: float = 0.0,
+    qsts_record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Estimate Chinese C&I BESS TOU arbitrage + demand-charge revenue, payback period, and IRR."""
     if bess_kw <= 0:
@@ -156,7 +285,8 @@ def estimate_bess_economics(
     irr_pct = _compute_irr(total_capex_cny, annual_net_cashflow, project_years)
     ten_year_net_profit = round(annual_net_cashflow * project_years - total_capex_cny, 2)
 
-    return {
+    result: dict[str, Any] = {
+        "valuation_mode": "dual_coupled_qsts" if qsts_record is not None else "ideal_arbitrage_upper_bound",
         "tariff_profile": tariff["id"],
         "tariff_name": tariff["name"],
         "province": tariff["province"],
@@ -182,8 +312,27 @@ def estimate_bess_economics(
         "project_irr_pct": irr_pct,
         "project_net_profit_wan_cny": round(ten_year_net_profit / 10000.0, 2),
         "cycle_breakdown": cycle_details,
+        "upper_bound_note": (
+            "主口径为理想两充两放/单充单放纯套利上限（未扣减电网并网治压调度约束）；"
+            "传入 qsts_id 可同步核算履行 24h 治压义务后的真实逐时收益。"
+        ),
         "disclaimer": tariff.get("disclaimer", ""),
     }
+    if qsts_record is not None:
+        result["qsts_coupled"] = _evaluate_qsts_coupled_revenue(
+            qsts_record=qsts_record,
+            prices=prices,
+            bess_kw=bess_kw,
+            bess_kwh=eff_kwh,
+            operating_days_per_year=operating_days_per_year,
+            total_capex_cny=total_capex_cny,
+            annual_om_cny=annual_om_cny,
+            annual_demand_saving=annual_demand_saving,
+            project_years=project_years,
+            ideal_annual_tou_rev=annual_tou_rev,
+            ideal_payback_years=payback_years,
+        )
+    return result
 
 
 def compare_provinces_bess_economics(

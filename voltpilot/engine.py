@@ -5,9 +5,14 @@ from __future__ import annotations
 from concurrent.futures import Future
 from datetime import datetime, timezone
 import difflib
+from hashlib import sha256
+import json
 import math
 import os
+from pathlib import Path
 from queue import Queue
+import re
+import sqlite3
 import threading
 import uuid
 from typing import Any, Callable, TypeVar
@@ -104,13 +109,62 @@ def resolve_bus_name(requested_bus: str, all_buses: list[str]) -> str:
     )
 
 class RunStore:
-    """Thread-safe in-memory snapshot ledger guaranteeing No-Simulation-No-Issuance."""
+    """Thread-safe immutable snapshot ledger (in-memory or SQLite-backed) for No-Simulation-No-Issuance."""
 
-    def __init__(self) -> None:
+    def __init__(self, persist_path: Path | None = None) -> None:
         self._lock = threading.RLock()
         self._runs: dict[str, RunSnapshot] = {}
         self._order: list[str] = []
         self._counter = 0
+        self.persist_path: Path | None = Path(persist_path).resolve() if persist_path is not None else None
+        if self.persist_path is not None:
+            self._init_sqlite()
+            self._load_from_sqlite()
+
+    def _connect(self) -> sqlite3.Connection:
+        assert self.persist_path is not None
+        self.persist_path.parent.mkdir(parents=True, exist_ok=True)
+        return sqlite3.connect(str(self.persist_path), timeout=10.0)
+
+    def _init_sqlite(self) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS snapshots (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    run_id TEXT UNIQUE NOT NULL,
+                    timestamp_utc TEXT NOT NULL,
+                    feeder_id TEXT NOT NULL,
+                    label TEXT NOT NULL,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _load_from_sqlite(self) -> None:
+        conn = self._connect()
+        try:
+            rows = conn.execute(
+                "SELECT run_id, payload_json FROM snapshots ORDER BY seq ASC"
+            ).fetchall()
+        finally:
+            conn.close()
+        max_num = 0
+        for rid, payload_json in rows:
+            try:
+                snap = RunSnapshot.model_validate_json(payload_json)
+            except Exception:
+                continue
+            self._runs[rid] = snap
+            self._order.append(rid)
+            m = re.match(r"^vp_(\d+)_", rid)
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+        self._counter = max(max_num, len(self._order))
 
     def next_run_id(self) -> str:
         with self._lock:
@@ -125,9 +179,73 @@ class RunStore:
                     code="DUPLICATE_RUN_ID",
                     message=f"Run snapshot {snapshot.run_id!r} already exists.",
                 )
-            self._runs[snapshot.run_id] = snapshot.model_copy(deep=True)
+            stored = snapshot.model_copy(deep=True)
+            if self.persist_path is not None:
+                conn = self._connect()
+                try:
+                    conn.execute(
+                        "INSERT INTO snapshots (run_id, timestamp_utc, feeder_id, label, payload_json) VALUES (?, ?, ?, ?, ?)",
+                        (
+                            stored.run_id,
+                            stored.timestamp_utc,
+                            stored.feeder_id,
+                            stored.label,
+                            stored.model_dump_json(),
+                        ),
+                    )
+                    conn.commit()
+                except sqlite3.IntegrityError as exc:
+                    raise SimulationError(
+                        code="DUPLICATE_RUN_ID",
+                        message=f"Run snapshot {snapshot.run_id!r} already exists in persistent ledger.",
+                    ) from exc
+                finally:
+                    conn.close()
+            self._runs[snapshot.run_id] = stored
             self._order.append(snapshot.run_id)
             return snapshot
+
+    def export_bundle(self, run_ids: list[str]) -> dict[str, Any]:
+        """Export verified snapshots into a tamper-evident reproducible JSON evidence bundle."""
+        if not run_ids:
+            raise SimulationError(code="NO_SIMULATION_EVIDENCE", message="至少需要提供 1 个有效 run_id 才能导出证据包。")
+        snaps = [self.require(rid).model_dump() for rid in dict.fromkeys(run_ids)]
+        canonical = json.dumps(snaps, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+        digest = sha256(canonical.encode("utf-8")).hexdigest()
+        return {
+            "schema_version": "voltpilot-evidence-v0.4",
+            "exported_at_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "snapshot_count": len(snaps),
+            "run_ids": [s["run_id"] for s in snaps],
+            "integrity_sha256": digest,
+            "snapshots": snaps,
+        }
+
+    def import_bundle(self, bundle: dict[str, Any]) -> dict[str, Any]:
+        """Verify integrity digest and import missing snapshots from a colleague's evidence bundle."""
+        if not isinstance(bundle, dict) or "snapshots" not in bundle or not isinstance(bundle["snapshots"], list):
+            raise SimulationError(code="INVALID_BUNDLE", message="证据包格式无效：缺少 snapshots 列表。")
+        snaps_raw = bundle["snapshots"]
+        expected_digest = bundle.get("integrity_sha256")
+        if expected_digest:
+            canonical = json.dumps(snaps_raw, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+            actual_digest = sha256(canonical.encode("utf-8")).hexdigest()
+            if actual_digest != expected_digest:
+                raise SimulationError(
+                    code="BUNDLE_INTEGRITY_MISMATCH",
+                    message="证据包 SHA-256 校验失败，内容可能已被修改，拒绝导入。",
+                )
+        imported: list[str] = []
+        skipped: list[str] = []
+        with self._lock:
+            for item in snaps_raw:
+                snap = RunSnapshot.model_validate(item)
+                if snap.run_id in self._runs:
+                    skipped.append(snap.run_id)
+                    continue
+                self.save(snap)
+                imported.append(snap.run_id)
+        return {"imported_run_ids": imported, "skipped_existing_run_ids": skipped}
 
     def get(self, run_id: str) -> RunSnapshot | None:
         with self._lock:
@@ -764,6 +882,7 @@ class OpenDSSEngine:
         reg_vreg_delta: float | None = None,
         mitigation_applied: str | None = None,
         mitigation_params: dict[str, Any] | None = None,
+        param_provenance: dict[str, str] | None = None,
         save_snapshot: bool = True,
     ) -> RunSnapshot:
         """Compile feeder, apply load scaling & DERs, solve power flow, evaluate compliance, store snapshot."""
@@ -776,6 +895,20 @@ class OpenDSSEngine:
         spec = get_feeder_spec(feeder_id)
         std = load_standard_profile(standard_profile) if isinstance(standard_profile, str) else standard_profile
         mods = list(modifications or [])
+        valid_levels = {"measured", "assumed", "default"}
+        provenance: dict[str, Any] = {
+            "feeder_model": "assumed" if spec.is_custom else "default",
+            "load_scale": "assumed" if abs(load_scale - 1.0) > 1e-6 else "default",
+            "der_modifications": "assumed" if mods else "default",
+            "standard_profile": "default",
+        }
+        for k, v in (param_provenance or {}).items():
+            if v not in valid_levels:
+                raise SimulationError(
+                    code="INVALID_PROVENANCE",
+                    message=f"参数来源标签 '{k}={v}' 非法，仅支持 measured（实测）、assumed（假设）或 default（默认）。",
+                )
+            provenance[k] = v
 
         return _run_on_dss_thread(
             lambda: self._run_power_flow_worker(
@@ -787,6 +920,7 @@ class OpenDSSEngine:
                 reg_vreg_delta=reg_vreg_delta,
                 mitigation_applied=mitigation_applied,
                 mitigation_params=mitigation_params,
+                param_provenance=provenance,
                 save_snapshot=save_snapshot,
             )
         )
@@ -801,6 +935,7 @@ class OpenDSSEngine:
         reg_vreg_delta: float | None,
         mitigation_applied: str | None,
         mitigation_params: dict[str, Any] | None,
+        param_provenance: dict[str, Any],
         save_snapshot: bool,
     ) -> RunSnapshot:
         eng = self._compile_feeder(spec)
@@ -857,10 +992,15 @@ class OpenDSSEngine:
         if std.disclaimer:
             assumptions.append(std.disclaimer)
 
+        feeder_hash: str | None = None
+        if save_snapshot and spec.master_dss.is_file():
+            feeder_hash = sha256(spec.master_dss.read_bytes()).hexdigest()[:16]
+
         snapshot = RunSnapshot(
             run_id=self.store.next_run_id(),
             timestamp_utc=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             feeder_id=spec.id,
+            feeder_sha256=feeder_hash,
             standard_profile=std.id,
             standard_settings=std.raw,
             label=label,
@@ -868,6 +1008,7 @@ class OpenDSSEngine:
             modifications=mods,
             mitigation_applied=mitigation_applied,
             mitigation_params=dict(mitigation_params or {}),
+            param_provenance=dict(param_provenance),
             converged=converged,
             metrics=metrics,
             compliance=compliance,

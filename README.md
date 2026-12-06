@@ -2,13 +2,13 @@
 
 # ⚡ VoltPilot
 
-### Physics-Grounded AI Copilot & MCP Infrastructure for New Power Systems
-**面向新型电力系统的物理可信配电网 AI 决策工作台与标准 MCP 底座**
+### Physics-Grounded Distribution Grid Screening, Cross-Regime Review & MCP Workbench
+**面向配电网 DER 接入初筛、反例复核与教学实验的物理可信 MCP 工作台**
 
 [![CI](https://github.com/zcsnrgkh8c-ux/VoltPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/zcsnrgkh8c-ux/VoltPilot/actions/workflows/ci.yml)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![OpenDSS Engine](https://img.shields.io/badge/Physics-OpenDSS-0f766e)](voltpilot/engine.py)
-[![MCP 2.x Native](https://img.shields.io/badge/Protocol-MCP%2011%20Tools-6d28d9)](voltpilot/mcp_server.py)
+[![MCP 2.x Native](https://img.shields.io/badge/Protocol-MCP%2013%20Tools-6d28d9)](voltpilot/mcp_server.py)
 [![CN Standards](https://img.shields.io/badge/Standards-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20ANSI%20C84.1-dc2626)](voltpilot/standards_data/)
 [![AI Evals](https://img.shields.io/badge/7--Model%20Live%20Eval-Bare%2017%E2%80%9321%25%20%E2%86%92%20VoltPilot%20up%20to%20100%25%20%7C%2042%2F42%20L4%20Traps-16a34a)](evals/leaderboard.md)
 [![Eval v2](https://img.shields.io/badge/Eval%20v2%2040--Case-4%20Models%20Live%3A%2020--22.5%25%20%E2%86%92%20100%25%20%7C%20%2B7.5%25%20Harness-0284c7)](evals/leaderboard_v2.md)
@@ -115,25 +115,52 @@ On `cn_10kv_demo` (tail bus `b8`, **2,600 kW PV**, midday `load_scale = 0.7`, `c
 
 - **Short-Circuit & SCR Screening (`run_short_circuit`)**: Completes the **third `DL/T 2041-2025` compliance pillar** (thermal + voltage + short-circuit) via OpenDSS `FaultStudy` + conservative inverter current limiting (`k=1.2` per `GB/T 33593`). With `2,600 kW` PV @ `b8`, head bus `b0_sub` rises `3.581 → 3.761 kA` (`ΔI = +0.180 kA`, `SCR = 23.85`, `GREEN` at `20 kA` / **`RED` `108.5%`** at legacy `3.5 kA` breaker), while weak rural tail `b8` sits at `0.975 → 1.155 kA` (**`SCR = 6.49`**).
 - **Feeder Hosting Map (`scan_feeder_hosting_map`)**: Scans all **13 MV buses** of `cn_10kv_demo` (`load_scale=0.7`): strongest is **`b9` (`4,600.8 kW` green)** on the `LGJ-120` industrial lateral (slightly higher than `b0_sub` `4,469.8 kW` due to local load/losses attenuating substation reverse flow), weakest is rural tail **`b8` (`2,010.9 kW`, `overvoltage`)** — a **`2.29×`** spatial hosting spread.
-- **Self-Contained HTML Audit Report**: `generate_audit_report(..., include_plots=True, export_html=True)` produces print-to-PDF-ready HTML with base64-embedded PNG figures and XSS-safe escaping.
+- **Self-Contained HTML Audit Report**: `generate_audit_report(..., include_plots=True, export_html=True)` produces print-to-PDF-ready HTML with base64-embedded PNG figures, `.dss` SHA-256 hashes, provenance tags, and XSS-safe escaping.
+
+### Review-Grade `v0.4` Refactor: Multi-Objective Matrix, Cross-Regime Falsification & Persistent Ledger
+Directly addressing four real engineering critiques of earlier versions:
+1. **No more blind single winner (`rankings_by_objective`)**: Stopped ranking a `1.82M CNY` BESS above a `0 CNY` OLTC tap solely by single-snapshot copper losses. On `2,600 kW` PV @ `b8` (`0.7x`), `compare_mitigations` now exposes the explicit tradeoff (`lowest_capex`/`balanced` → `oltc_tap`, `0.0 CNY`; `lowest_loss`/`lowest_reverse_loading` → `bess_shaving`, `182.0 万元`) alongside scheme-specific `missing_evidence` checklists, and narrows static `GREEN` wording to single-snapshot scope.
+2. **Automated cross-regime falsification (`review_proposal`)**: Re-solves evening post-sunset heavy load (`PV=0, 1.35x`), extreme light load (`0.40x`), bisected load-scale flip boundaries, 24h QSTS battery SOC saturation, and short-circuit SCR — producing a 4-row Reviewer Card with separate immutable `run_id`s:
+
+| Reviewed Scheme (`0.70x` midday) | Light Load `0.40x` | Evening `1.35x (PV=0)` | Green Load Range | 24h Clear-Sky SOC Check | Verdict |
+| :--- | :---: | :---: | :---: | :--- | :---: |
+| `2.6 MW` OLTC `-4V` (`0 CNY` · `GREEN`) | `GREEN` (`1.0488`) | **`YELLOW` (`0.9386`)** | `0.40–1.40x` (evening cap **`1.23x`**) | — | Conditional Pass |
+| `2.6 MW` BESS `910 kW` (`182 万` · `GREEN`) | **`RED` (`1.0745`)** | `GREEN` (`0.9636`) | **`0.68–1.40x` (0.02 margin!)** | Saturates **`90.0%`** at `14:00/15:00` (6h Yellow) | **Falsified** |
+| `3.5 MW` OLTC `-8V` (`0 CNY` · `YELLOW`) | `YELLOW` (`1.0483`, thermal warn) | **`RED` (`0.9049 < 0.93`)** | — | — | **Falsified** |
+
+3. **Coupled `QSTS → BESS Economics` dual valuation (`qsts_id`)**: Evaluates the real 24h OpenDSS voltage-governance trajectory (`1,100 kW / 2,200 kWh`, `0.72` eq. cycles/day, with neutral end-of-day SOC drift reconciliation, retail TOU import tariff, `0 kW` demand shave) side by side against the idealized 2-cycle owner arbitrage upper bound:
+
+| Province (`1.1 MW / 2.2 MWh` · 220 万 CNY) | Ideal TOU Upper Bound (10k/yr) | Obligated 24h QSTS TOU (10k/yr) | Opportunity Cost (10k/yr) | Retention | Pure-TOU Payback (Ideal → Actual) |
+| :--- | ---: | ---: | ---: | ---: | :---: |
+| **Zhejiang (`zhejiang_10kv`)** | `108.16` | **`15.95`** | `92.22` | `14.7%` | `2.10` → **`17.39` yrs** |
+| **Guangdong (`guangdong_10kv`)** | `101.22` | **`−6.60`** *(midday peak charge)* | `107.82` | `−6.5%` | `2.25` → **No payback** |
+| **Jiangsu (`jiangsu_10kv`)** | `92.67` | **`24.27`** | `68.40` | `26.2%` | `2.46` → **`10.49` yrs** |
+| **Yunnan (`yunnan_10kv`)** | `51.27` | **`12.58`** | `38.68` | `24.5%` | `4.59` → **`23.70` yrs** |
+
+<p align="center">
+  <img src="docs/assets/demo_v04_review.png" alt="VoltPilot v0.4 Cross-Regime Falsification & QSTS-Coupled Economics" width="98%" />
+</p>
+
+4. **Persistent SQLite ledger, SHA-256 JSON bundles & `diff_runs`**: `RunStore` and `QSTSStore` now persist across restarts, track `.dss` SHA-256 hashes and input provenance (`measured` / `assumed` / `default`), export/import tamper-evident JSON evidence bundles, and explain exact input changes behind any grade shift.
 
 ---
 
-## 5. System Architecture (`v0.3`)
+## 5. System Architecture (`v0.4`)
 
 ```mermaid
 flowchart LR
     subgraph Clients["Dual-Mode Interfaces"]
-        UI["6-Tab Streamlit Workbench\n(Zero-Key GUI + Plotly Topology + AI Chat)"]
+        UI["6-Tab Streamlit Review Workbench\n(Zero-Key GUI + Plotly Topology + AI Chat)"]
         MCP["MCP Clients\n(Claude / Cursor / Codex)"]
         EVAL["Dual AI Eval Suites\n(v1 24-Case + v2 40-Case L1–L5)"]
     end
 
-    subgraph Core["VoltPilot Physics & Governance Core (11 Atomic Tools + 2 Resources)"]
+    subgraph Core["VoltPilot Physics & Governance Core (13 Atomic Tools + 2 Resources)"]
         SVC["VoltPilotService\n(Envelope · DSS Sandbox · Evidence Ledger)"]
-        ENG["OpenDSSEngine\n(Single-Thread Worker · FaultStudy · RunStore)"]
+        ENG["OpenDSSEngine\n(Single-Thread Worker · FaultStudy · SQLite RunStore)"]
         STD["Standards & Tariffs YAML Engine\n(DL/T 2041 · GB/T 12325/15543 · 4-Province TOU)"]
-        GOV["Hosting / Hybrid Min-BESS / 24h QSTS / SC\n(±1 kW Binary Search · Feeder Map)"]
+        GOV["Hosting / Multi-Obj Mitigations / QSTS / SC\n(±1 kW Binary Search · Coupled Economics)"]
+        REV["Falsification Review & Version Diff\n(review_proposal · diff_runs · SHA-256 Bundle)"]
         REP["Topology Heatmap & MD/HTML Reports\n(No run_id -> Refusal)"]
     end
 
@@ -142,12 +169,14 @@ flowchart LR
     EVAL --> SVC
     SVC --> ENG
     SVC --> GOV
+    SVC --> REV
     SVC --> REP
     ENG --> STD
     GOV --> ENG
+    REV --> ENG
 ```
 
-### The 11 Atomic Tools (Shared by MCP, Streamlit & Copilot — `v0.3`)
+### The 13 Atomic Tools (Shared by MCP, Streamlit & Copilot — `v0.4`)
 1. `load_feeder` — Inspect valid buses, voltage bases, regulators, and recommended DER candidate buses (built-in or custom).
 2. `run_power_flow` — Execute deterministic OpenDSS snapshot solve, evaluate compliance, and issue an immutable `run_id`.
 3. `evaluate_der_hosting` — Grade `GREEN / YELLOW / RED`, locate dominant bottlenecks, and compute **±1 kW exact binary-search** Green & Yellow hosting limits (invariant to coarse sweep step).
@@ -156,9 +185,11 @@ flowchart LR
 6. `generate_audit_report` — Emit bilingual (`zh` / `en`) Markdown and **self-contained base64 HTML** engineering audit reports strictly verified against `RunStore` snapshots.
 7. `run_qsts_24h` — Run deterministic 24-hour QSTS OpenDSS time-series simulation (`00:00–23:00`) with typical Chinese load/PV/EV curves and cyclic peak-aware BESS dispatch.
 8. `register_custom_feeder` — Sandbox-validate (returns dedicated `DSS_SANDBOX_VIOLATION` on shell/path-escape directives), compile, and dynamically register user-supplied `.dss` feeders.
-9. `estimate_bess_economics` — Compute TOU arbitrage + demand-charge savings, static payback years, and 10-year IRR across Chinese provincial 10 kV tariffs (`zhejiang_10kv`, `guangdong_10kv`, `jiangsu_10kv`, `yunnan_10kv`).
+9. `estimate_bess_economics` — Compute TOU arbitrage + demand-charge savings across 4 Chinese 10 kV tariffs; *(v0.4)* accepts optional `qsts_id` to compare ideal arbitrage vs. grid-obligated 24h dispatch revenue.
 10. `run_short_circuit` — *(v0.3)* OpenDSS `FaultStudy` 3-phase/SLG short-circuit current, conservative IBDG fault increment, SCR, and breaker interrupting capacity check.
 11. `scan_feeder_hosting_map` — *(v0.3)* Multi-bus 3-phase hosting capacity ranking from strongest to weakest bus for DER siting.
+12. `review_proposal` — *(v0.4)* Automated cross-regime falsification (post-sunset evening peak `PV=0`, extreme light load, bisected load-scale flip boundaries, 24h SOC saturation, SCR) returning a 4-row Reviewer Card.
+13. `diff_runs` — *(v0.4)* Compare two persisted snapshots and explain exact `.dss` hash, standard-rule, load, DER, or mitigation differences behind any grade shift.
 
 ---
 
@@ -239,7 +270,7 @@ python -m streamlit run app/streamlit_app.py --server.fileWatcherType none
 
 ### Run Tests & AI Evals (`v1` 24-Case / `v2` 40-Case)
 ```bash
-# Unit, integration, guardrail, 40-case scoring contract & Streamlit AppTest suite (40/40 passing)
+# Unit, integration, guardrail, persistence/review & Streamlit AppTest suite (47/47 passing)
 pytest -v
 
 # Zero-key ground-truth verification (v1: 24 cases, v2: 40 cases incl. 10 traps)
@@ -260,24 +291,23 @@ python evals/run_eval.py --mode compare-llm --suite v2 \
 VoltPilot follows a unified **Grid Physics → Time-Series Dynamics → Energy Economics** architecture:
 - **v0.1 (Shipped)**: OpenDSS physics core + 4 built-in feeders (`cn_10kv_demo`, `ieee13`, `ieee34`, `ieee123`) + China/US configurable compliance (`DL/T 2041-2025/2019`, `GB/T 12325`, `GB/T 15543`, `ANSI C84.1`) + 6 MCP tools + Dual-mode Streamlit workbench + 24-case AI Eval suite (`deepseek-flash` verified).
 - **v0.2 (Shipped)**: Binary-search `±1 kW` exact hosting capacity + 24h QSTS time-series engine + sandboxed custom `.dss` upload + China 4-province 10 kV BESS economics + **7-model × 24-case live Eval leaderboard** (`168` paired = `336` live runs).
-- **v0.3 (Current · Flagship Release)**:
-  - **Short-circuit & SCR screening (`run_short_circuit`)** via OpenDSS `FaultStudy` + `GB/T 33593` inverter current limiting (`DL/T 2041-2025` third pillar);
-  - **Hybrid coordinated mitigation (`hybrid_min_bess`)** optimizing `OLTC + Volt-Var` before binary-searching minimal residual BESS (`−72.6%` BESS / `2.54M CNY` CAPEX saved on severe `3,500 kW` case);
-  - **Single-line topology heatmaps** (static before/after Matplotlib + interactive hoverable Plotly) & **feeder-wide hosting map (`scan_feeder_hosting_map`)**;
-  - **Self-contained HTML audit reports** with base64-embedded figures (print-to-PDF ready);
-  - **`Eval v2` (40 cases, `L1–L5`) + deterministic `run_id` Evidence Ledger harness + Accuracy/Latency/Token Pareto chart**;
-  - **GitHub Actions CI** (Python `3.11`/`3.12`, pytest, `v1`/`v2` ground truth, secret scan) & **Streamlit Community Cloud deploy config**.
-- **v0.4 / v1.0 (Next)**: Live multi-model runs on 40-case `Eval v2` + harness ablation board, harmonic distortion (`GB/T 14549`) checks, optional `pandapower` backend adapter, and 8,760-hour annual rolling optimization.
+- **v0.3 (Shipped)**: Short-circuit & SCR screening (`run_short_circuit`) + `hybrid_min_bess` (`−72.6%` BESS) + static/Plotly topology heatmaps + feeder hosting map + base64 HTML reports + live 40-case `Eval v2` (4 models) & Evidence Harness ablation + GitHub Actions CI.
+- **v0.4 (Current · Review-Grade Refactor)**:
+  - **Multi-objective decision matrix (`rankings_by_objective`) & honest single-snapshot wording** (exposing CAPEX vs. loss conflicts instead of blindly crowning a single winner);
+  - **Cross-regime falsification engine (`review_proposal`)**: evening `PV=0` undervoltage, extreme light load, bisected load-scale flip boundaries, 24h SOC saturation & SCR, with a 4-row Reviewer Card;
+  - **Coupled `QSTS → BESS Economics` dual valuation** (quantifying governance opportunity cost vs. ideal arbitrage upper bound);
+  - **SQLite persistent ledger + `.dss` SHA-256 + `measured/assumed/default` provenance + tamper-evident JSON bundles + `diff_runs`**.
+- **v0.5 / v1.0 (Next)**: Coding-Agent (`Python + raw OpenDSS`) vs. VoltPilot MCP subtle-standard-trap benchmark, harmonic distortion (`GB/T 14549`), optional `pandapower` adapter, and 8,760h annual simulation.
 
 ---
 
-## 9. Current Limitations & Community Feedback
+## 9. Scope Boundaries & Honest Limitations
 
-**VoltPilot is currently at `v0.3` (active open-source iteration)**, and we stay transparent about remaining engineering boundaries:
+**VoltPilot is designed as an open-source screening, calculation-review, and teaching workbench for teams or students who already possess an OpenDSS `.dss` feeder model**—not a turnkey enterprise utility SaaS:
 
-- **Simulation scope**: `v0.3` covers steady-state snapshots, 24h QSTS hourly series, and `FaultStudy` short-circuit screening, but does not yet include 8,760-hour annual stochastic simulation or harmonic distortion (`GB/T 14549`) screening.
-- **Regional tariff & standard nuances**: Provincial grid companies update proxy-purchase TOU prices monthly and customize `DL/T 2041-2025` enforcement details; all standards (`voltpilot/standards_data/`) and tariffs (`voltpilot/tariffs_data/`) are editable YAML templates for local calibration.
-- **Benchmarking scope**: Combined **`656` live auditable inferences** across `v1` 24-case (7 models, `168` pairs) and `v2` 40-case (4 models, `160` pairs); remaining & long-reasoning models (`glm-4.6v`, `kimi-k2.5`) can be appended incrementally via `--resume`.
+- **Upstream feeder modeling stays with the user**: If a user only has a site address, roof area, and utility bills, building and calibrating a feeder model from GIS/CIM data remains upstream; `cn_10kv_demo` is a synthetic educational benchmark.
+- **Eval baseline caveat**: The 656 live auditable runs compare **Bare LLM vs. VoltPilot MCP** (verifying tool grounding & guardrails), not yet **Code-Executing Agent + raw OpenDSS vs. VoltPilot MCP**. VoltPilot's durable value over ad-hoc scripts is packaging subtle, tested, versioned compliance rules (`|V2/V1|` symmetrical components, 220V 1-phase `+7%/-10%`, `DL/T 2041-2019/2025`, `k_ibdg=1.2` inverter fault limiting) and persistent cross-regime review into reusable deterministic tools.
+- **Simulation & tariff scope**: Covers steady-state snapshots, typical-day 24h QSTS, and `FaultStudy` short-circuit checks; does not yet include 8,760h annual stochastic runs or harmonics (`GB/T 14549`). Provincial TOU YAML templates are reference snapshots meant to be calibrated locally.
 
 I will keep updating VoltPilot continuously. **Power system engineers, students, researchers, and AI builders are warmly welcome to open an Issue, start a Discussion, or submit a PR**—whether to point out modeling flaws, contribute provincial tariff/standard YAML templates, or suggest new workflows!
 

@@ -42,6 +42,8 @@ def test_mcp_server_exposes_all_six_tools_and_standards_resource() -> None:
         "estimate_bess_economics",
         "run_short_circuit",
         "scan_feeder_hosting_map",
+        "review_proposal",
+        "diff_runs",
     }
     assert expected_tools == set(tool_names)
     assert "voltpilot://standards" in resource_uris

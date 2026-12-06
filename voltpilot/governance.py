@@ -5,7 +5,13 @@ from __future__ import annotations
 from typing import Any
 
 from voltpilot.engine import OpenDSSEngine, SimulationError
-from voltpilot.schemas import DERModification, GradeLevel, MitigationStrategy, RunSnapshot
+from voltpilot.schemas import (
+    DERModification,
+    GradeLevel,
+    MitigationObjective,
+    MitigationStrategy,
+    RunSnapshot,
+)
 from voltpilot.standards import load_standard_profile, snapshot_standard
 
 
@@ -99,6 +105,7 @@ def evaluate_der_hosting(
     load_scale: float = 1.0,
     standard_profile: str = "cn_dlt2041_2025",
     refine_boundary: bool = True,
+    param_provenance: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Evaluate DER hosting capacity at a target bus: grade target_kw and find exact Green/Yellow limits."""
     if der_type not in ("pv", "ev"):
@@ -126,6 +133,7 @@ def evaluate_der_hosting(
         load_scale=load_scale,
         modifications=[],
         label=f"baseline_{feeder_id}",
+        param_provenance=param_provenance,
         save_snapshot=True,
     )
 
@@ -145,6 +153,7 @@ def evaluate_der_hosting(
             load_scale=load_scale,
             modifications=[target_mod],
             label=f"{der_type}_{int(target_kw)}kW@{bus_name}",
+            param_provenance=param_provenance,
             save_snapshot=True,
         )
 
@@ -298,8 +307,14 @@ def compare_mitigations(
     bess_kw: float | None = None,
     include_hybrid: bool = False,
     capex_cny_per_wh: float = 1.0,
+    objective: MitigationObjective = "lowest_loss",
 ) -> dict[str, Any]:
-    """Compare OLTC tap adjustment, inverter Volt-Var, BESS shaving, and optional hybrid minimal-BESS."""
+    """Compare OLTC tap, inverter Volt-Var, BESS shaving, and optional hybrid minimal-BESS across objectives."""
+    if objective not in ("lowest_loss", "lowest_capex", "lowest_reverse_loading", "balanced"):
+        raise SimulationError(
+            code="INVALID_OBJECTIVE",
+            message=f"不支持的排序目标 objective='{objective}'，可选: lowest_loss, lowest_capex, lowest_reverse_loading, balanced。",
+        )
     base_snap = engine.store.require(base_run_id)
     if not base_snap.converged or base_snap.compliance is None:
         raise SimulationError(
@@ -361,7 +376,14 @@ def compare_mitigations(
         comparisons.append(_format_mitigation_row("oltc_tap", "调压器/OLTC 分接头调节", base_snap, best_snap, {
             "vreg_delta_120v_base": best_delta,
             "regulator_taps": best_snap.metrics.regulator_taps,
-            "engineering_tradeoff": "零新增硬件成本，但整体抬压/降压受限于末端最低电压裕度，且无法降低主变反向有功负载率。",
+            "estimated_capex_wan_cny": 0.0,
+            "missing_evidence": [
+                "须复核日落后晚高峰重载（如 load_scale=1.2–1.4, PV=0）末端是否因调压设定点下调而欠压；",
+                "须确认主变分接头挡位余度与日内动作频次限制。",
+            ] if best_delta < 0 else [
+                "须复核午间轻载高光伏时段首末端是否因调压设定点上调而过电压。",
+            ],
+            "engineering_tradeoff": "零新增硬件投资（0 万元），但整体降压/抬压受限于反方向时段电压裕度，且无法降低主变反向有功负载率。",
         }))
 
     # 2. Smart Inverter Volt-Var Control (IEEE 1547 Cat B / GB/T 19964 up to |Q| = 0.44 * P)
@@ -427,7 +449,12 @@ def compare_mitigations(
         comparisons.append(_format_mitigation_row("volt_var", "光伏逆变器 Volt-Var 无功调节", base_snap, best_snap, {
             "q_to_p_ratio": best_ratio,
             "total_q_kvar": round(total_q_kvar, 2),
-            "engineering_tradeoff": "利用现有逆变器无功裕度（pf≥0.90），无需新增储能投资，但吸收无功会略微增大线路电流与网损，且不直接削减反向有功。",
+            "estimated_capex_wan_cny": 0.0,
+            "missing_evidence": [
+                "须核对现场逆变器视在容量余度（pf≥0.90 时是否需额外有功降额）；",
+                "须评估全年吸收无功带来的累计线路铜损增加及并网点功率因数考核。",
+            ],
+            "engineering_tradeoff": "利用现有逆变器无功裕度（pf≥0.90，新增硬件投资≈0 万元），但吸收无功会增大线路电流与网损，且不直接削减反向有功。",
         }))
 
     # 3. Distributed BESS Shaving / Absorption (DL/T 2041-2025 Unlock + V2 Economics Hook)
@@ -494,13 +521,20 @@ def compare_mitigations(
         mode_zh = "午间吸纳" if sign < 0 else "峰时支撑"
         best_snap.label = f"配建储能 {mode_zh} ({chosen_kw:.0f} kW / {chosen_kw * 2:.0f} kWh)"
         engine.store.save(best_snap)
+        bess_capex_wan = round(chosen_kw * 2.0 * capex_cny_per_wh / 10.0, 2)
         comparisons.append(_format_mitigation_row("bess_shaving", "配建储能削峰/吸纳 (BESS)", base_snap, best_snap, {
             "bess_bus": bess_bus,
             "bess_kw": chosen_kw,
             "recommended_bess_kwh_2h": round(chosen_kw * 2.0, 1),
             "bess_mode": "charge_absorb" if sign < 0 else "discharge_support",
+            "estimated_capex_wan_cny": bess_capex_wan,
+            "capex_cny_per_wh": round(capex_cny_per_wh, 2),
             "v2_economics_hook_ready": True,
-            "engineering_tradeoff": "同时缓解末端过电压与主变反向负载率，且直接满足 DL/T 2041-2025 柔性解锁要求；已支持联动 estimate_bess_economics 测算分省电价回本周期与 IRR。",
+            "missing_evidence": [
+                "须经 24h QSTS 验证连续多小时过电压时电池是否提前充满（SOC 饱和）；",
+                "须明确调度归属（电网保压义务 vs 业主峰谷套利），建议传入 qsts_id 核对耦合后实际剩余收益。",
+            ],
+            "engineering_tradeoff": f"参考投资约 {bess_capex_wan:.1f} 万元（@ {capex_cny_per_wh:.1f} 元/Wh, 2h）；同时缓解末端过电压与主变反向负载率，满足 DL/T 2041-2025 柔性解锁要求。",
         }))
 
     # 4. Hybrid Coordinated Mitigation: OLTC + Smart Inverter Volt-Var + Binary-Searched Minimum BESS (v0.3)
@@ -516,18 +550,78 @@ def compare_mitigations(
         )
         comparisons.append(hyb_row)
 
-    # Rank strategies deterministically
-    comparisons.sort(
-        key=lambda row: (
-            GRADE_RANK.get(row["after_grade"], 0),
-            -row["red_violations"],
-            -row["yellow_violations"],
-            -(row["losses_kw"] or 0.0),
-        ),
-        reverse=True,
-    )
+    def _row_capex(row: dict[str, Any]) -> float:
+        return float(row.get("params", {}).get("estimated_capex_wan_cny", 0.0))
+
+    def _sort_key(obj: str):
+        def _key(row: dict[str, Any]) -> tuple:
+            base_tuple = (
+                GRADE_RANK.get(row["after_grade"], 0),
+                -row["red_violations"],
+                -row["yellow_violations"],
+            )
+            capex = _row_capex(row)
+            loss = float(row["losses_kw"] or 0.0)
+            rev = float(row["reverse_loading_pct"] or 0.0)
+            if obj == "lowest_capex":
+                return (*base_tuple, -capex, -loss)
+            if obj == "lowest_reverse_loading":
+                return (*base_tuple, -rev, -capex, -loss)
+            if obj == "balanced":
+                max_c = max([_row_capex(r) for r in comparisons] or [1.0]) or 1.0
+                max_l = max([float(r["losses_kw"] or 0.0) for r in comparisons] or [1.0]) or 1.0
+                max_r = max([float(r["reverse_loading_pct"] or 0.0) for r in comparisons] or [1.0]) or 1.0
+                penalty = 0.50 * (capex / max_c) + 0.30 * (loss / max_l) + 0.20 * (rev / max_r)
+                return (*base_tuple, -round(penalty, 6))
+            # default: lowest_loss (preserves v0.1/v0.2/v0.3 Eval v1/v2 tie-breaker compatibility)
+            return (*base_tuple, -loss)
+        return _key
+
+    # Build multi-objective ranking map so the caller ALWAYS sees how stakeholder goal changes the winner
+    rankings_by_objective: dict[str, dict[str, Any]] = {}
+    if comparisons:
+        obj_rationales = {
+            "lowest_capex": "优先满足合规前提下新增硬件投资（万元）最低，适合预算受限/纯消缺场景",
+            "lowest_loss": "优先满足合规前提下当前断面有功网损（kW）最低，不计新增储能投资成本",
+            "lowest_reverse_loading": "优先压降主变/首端反向负载率（%），适合反向重载受限台区",
+            "balanced": "综合权衡合规等级、新增投资（50%）、网损（30%）与反向负载（20%）",
+        }
+        for obj_key, rationale in obj_rationales.items():
+            best_row = sorted(comparisons, key=_sort_key(obj_key), reverse=True)[0]
+            rankings_by_objective[obj_key] = {
+                "strategy": best_row["strategy"],
+                "strategy_zh": best_row["strategy_zh"],
+                "run_id": best_row["run_id"],
+                "after_grade": best_row["after_grade"],
+                "estimated_capex_wan_cny": _row_capex(best_row),
+                "losses_kw": best_row["losses_kw"],
+                "reverse_loading_pct": best_row["reverse_loading_pct"],
+                "rationale": rationale,
+            }
+
+    # Rank strategies deterministically using the explicitly chosen objective
+    comparisons.sort(key=_sort_key(objective), reverse=True)
     for rank_idx, row in enumerate(comparisons, start=1):
         row["rank"] = rank_idx
+
+    capex_win = rankings_by_objective.get("lowest_capex")
+    loss_win = rankings_by_objective.get("lowest_loss")
+    objective_conflict = bool(capex_win and loss_win and capex_win["strategy"] != loss_win["strategy"])
+    if objective_conflict:
+        assert capex_win and loss_win
+        cap_diff = round(loss_win["estimated_capex_wan_cny"] - capex_win["estimated_capex_wan_cny"], 1)
+        loss_diff = round((capex_win["losses_kw"] or 0.0) - (loss_win["losses_kw"] or 0.0), 1)
+        decision_note = (
+            f"不同决策目标给出不同首选（无唯一绝对最优）：若以最低新增投资消缺，首选 `{capex_win['strategy']}`"
+            f"（评级 {capex_win['after_grade']}，参考投资 {capex_win['estimated_capex_wan_cny']:.1f} 万元）；"
+            f"若仅按当前断面网损最低，首选 `{loss_win['strategy']}`（参考投资 {loss_win['estimated_capex_wan_cny']:.1f} 万元，"
+            f"多投入约 {cap_diff:.1f} 万元、当前断面少损 {loss_diff:.1f} kW）。建议先调用 review_proposal 复核跨工况后再拍板。"
+        )
+    else:
+        decision_note = (
+            "在当前已比较的候选方案中，最低投资与最低网损指向同一方案；"
+            "仍建议调用 review_proposal 复核晚峰/极轻载/24h SOC 饱和后再签发最终结论。"
+        )
 
     return {
         "base_run_id": base_snap.run_id,
@@ -536,6 +630,10 @@ def compare_mitigations(
         "base_grade": base_grade,
         "base_dominant_bottleneck": base_bottleneck,
         "base_metrics": base_snap.metrics.model_dump(),
+        "objective": objective,
+        "objective_conflict": objective_conflict,
+        "decision_note": decision_note,
+        "rankings_by_objective": rankings_by_objective,
         "warnings": warnings,
         "comparisons": comparisons,
         "recommended_strategy": comparisons[0]["strategy"] if comparisons else None,
@@ -821,8 +919,13 @@ def _solve_hybrid_min_bess(
             "bess_kwh_saved_2h": saved_kwh_2h,
             "bess_reduction_pct": reduction_pct,
             "capex_cny_per_wh": round(capex_cny_per_wh, 2),
+            "estimated_capex_wan_cny": hybrid_capex_wan,
             "hybrid_bess_capex_wan_cny": hybrid_capex_wan,
             "capex_saved_wan_cny": capex_saved_wan,
+            "missing_evidence": [
+                "须复核 OLTC 设定点偏移后晚峰（PV=0, 重载）末端是否欠压；",
+                "须核对逆变器无功余度，并通过 24h QSTS 验证最小补缺储能是否提前充满。",
+            ],
             "engineering_tradeoff": (
                 f"先由零新增投资的 OLTC({best_delta:+.0f}V) 与逆变器无功(Q/P={best_ratio:+.2f})释放电压裕度，"
                 f"再二分求解最小补缺储能 {chosen_kw:.0f} kW / {chosen_kw * 2:.0f} kWh；"

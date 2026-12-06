@@ -143,7 +143,7 @@ def check_ground_truth_expectations(case: dict[str, Any], result: dict[str, Any]
 
 def run_verify_ground_truth(cases_path: Path = CASES_PATH) -> dict[str, Any]:
     """Run all 24 eval cases deterministically without requiring any LLM API key."""
-    svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals")
+    svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals", persist_ledger=False)
     cases = load_cases(cases_path)
     records: list[dict[str, Any]] = []
     tier_stats: dict[str, dict[str, int]] = {}
@@ -286,7 +286,7 @@ def run_compare_llm(
 ) -> dict[str, Any]:
     """Compare structured bare and grounded answers against the same deterministic scenarios."""
     cases = load_cases(cases_path)[:limit]
-    gt_svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals_gt")
+    gt_svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals_gt", persist_ledger=False)
     bare_client = OpenAI(api_key=api_key, base_url=base_url, timeout=60.0, max_retries=2)
 
     prior_rows: dict[str, dict[str, Any]] = {}
@@ -327,7 +327,7 @@ def run_compare_llm(
             row.update(bare_passed=None, bare_error=type(exc).__name__)
         row["bare_sec"] = round(time.perf_counter() - t0, 2)
 
-        vp_svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals_llm")
+        vp_svc = VoltPilotService(output_dir=ROOT_DIR / "outputs" / "evals_llm", persist_ledger=False)
         copilot = VoltPilotCopilot(
             service=vp_svc,
             api_key=api_key,

@@ -1,4 +1,4 @@
-"""Unified 11-tool VoltPilotService facade shared by MCP Server, Streamlit UI, Copilot, and AI Evals."""
+"""Unified 13-tool VoltPilotService facade shared by MCP Server, Streamlit UI, Copilot, and AI Evals."""
 
 from __future__ import annotations
 
@@ -20,21 +20,23 @@ from voltpilot.feeders.registry import DSSSandboxError, register_custom_feeder, 
 from voltpilot.governance import compare_mitigations, evaluate_der_hosting, scan_feeder_hosting_map
 from voltpilot.plotting import plot_grid_diagnostics
 from voltpilot.reporting import generate_audit_report
-from voltpilot.schemas import DERModification, MitigationStrategy, ToolEnvelope
+from voltpilot.review import diff_runs, review_proposal
+from voltpilot.schemas import DERModification, MitigationObjective, MitigationStrategy, ToolEnvelope
 from voltpilot.short_circuit import ShortCircuitStore, run_short_circuit_study
 from voltpilot.standards import list_standard_profiles, load_standard_profile, snapshot_standard
 from voltpilot.timeseries import QSTSStore, run_qsts_24h
 
 
 class VoltPilotService:
-    """High-level deterministic façade implementing VoltPilot v0.3 tool contracts."""
+    """High-level deterministic façade implementing VoltPilot v0.4 tool contracts."""
 
-    def __init__(self, output_dir: Path | None = None) -> None:
-        self.store = RunStore()
-        self.qsts_store = QSTSStore()
+    def __init__(self, output_dir: Path | None = None, *, persist_ledger: bool = True) -> None:
+        self.output_dir = (output_dir or Path("outputs")).resolve()
+        ledger_dir = self.output_dir / "ledger" if persist_ledger else None
+        self.store = RunStore(persist_path=ledger_dir / "voltpilot_runs.sqlite" if ledger_dir else None)
+        self.qsts_store = QSTSStore(persist_path=ledger_dir / "voltpilot_qsts.sqlite" if ledger_dir else None)
         self.sc_store = ShortCircuitStore()
         self.engine = OpenDSSEngine(store=self.store)
-        self.output_dir = (output_dir or Path("outputs")).resolve()
         self._evidence_lock = RLock()
         self._hosting_results: dict[str, dict[str, Any]] = {}
         self._last_hosting_run_id: str | None = None
@@ -97,6 +99,7 @@ class VoltPilotService:
         load_scale: float = 1.0,
         modifications: list[dict[str, Any]] | None = None,
         label: str = "power_flow",
+        param_provenance: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         try:
             parsed_mods = [
@@ -109,6 +112,7 @@ class VoltPilotService:
                 load_scale=load_scale,
                 modifications=parsed_mods,
                 label=label,
+                param_provenance=param_provenance,
                 save_snapshot=True,
             )
             warnings: list[str] = []
@@ -126,6 +130,8 @@ class VoltPilotService:
                 data={
                     "run_id": snap.run_id,
                     "label": snap.label,
+                    "feeder_sha256": snap.feeder_sha256,
+                    "param_provenance": snap.param_provenance,
                     "converged": snap.converged,
                     "metrics": snap.metrics.model_dump(),
                     "compliance": snap.compliance.model_dump() if snap.compliance else None,
@@ -149,6 +155,7 @@ class VoltPilotService:
         node_phase: int | None = None,
         load_scale: float = 1.0,
         standard_profile: str = "cn_dlt2041_2025",
+        param_provenance: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         try:
             res = evaluate_der_hosting(
@@ -163,6 +170,7 @@ class VoltPilotService:
                 node_phase=node_phase,
                 load_scale=load_scale,
                 standard_profile=standard_profile,
+                param_provenance=param_provenance,
             )
             stored_result = deepcopy(res)
             with self._evidence_lock:
@@ -195,6 +203,7 @@ class VoltPilotService:
         bess_kw: float | None = None,
         include_hybrid: bool = False,
         capex_cny_per_wh: float = 1.0,
+        objective: MitigationObjective = "lowest_loss",
     ) -> dict[str, Any]:
         try:
             res = compare_mitigations(
@@ -204,6 +213,7 @@ class VoltPilotService:
                 bess_kw=bess_kw,
                 include_hybrid=include_hybrid,
                 capex_cny_per_wh=capex_cny_per_wh,
+                objective=objective,
             )
             return ToolEnvelope(
                 ok=True,
@@ -436,7 +446,7 @@ class VoltPilotService:
                 unregister_custom_feeder(registered_id)
             return self._error_envelope("register_custom_feeder", exc, feeder_id=feeder_id, standard_profile=default_standard)
 
-    # Tool 9: estimate_bess_economics (v0.2)
+    # Tool 9: estimate_bess_economics (v0.2 + v0.4 QSTS coupled dual valuation)
     def estimate_bess_economics(
         self,
         bess_kw: float,
@@ -446,8 +456,10 @@ class VoltPilotService:
         capex_cny_per_wh: float = 1.0,
         demand_shave_kw: float = 0.0,
         compare_all_provinces: bool = False,
+        qsts_id: str | None = None,
     ) -> dict[str, Any]:
         try:
+            qsts_record = self.qsts_store.require(qsts_id) if qsts_id else None
             est = estimate_bess_economics(
                 bess_kw=bess_kw,
                 bess_kwh=bess_kwh,
@@ -455,6 +467,7 @@ class VoltPilotService:
                 cycles_per_day=cycles_per_day,
                 capex_cny_per_wh=capex_cny_per_wh,
                 demand_shave_kw=demand_shave_kw,
+                qsts_record=qsts_record,
             )
             data = dict(est)
             if compare_all_provinces:
@@ -541,6 +554,70 @@ class VoltPilotService:
             ).model_dump()
         except Exception as exc:
             return self._error_envelope("scan_feeder_hosting_map", exc, feeder_id=feeder_id, standard_profile=standard_profile)
+
+    # Tool 12: review_proposal (v0.4 cross-regime falsification & Reviewer Card)
+    def review_proposal(
+        self,
+        run_id: str,
+        load_scale_min: float = 0.4,
+        load_scale_max: float = 1.4,
+        evening_load_scale: float = 1.3,
+        check_qsts_soc: bool = True,
+        check_short_circuit: bool = True,
+        breaker_rating_ka: float = 20.0,
+    ) -> dict[str, Any]:
+        try:
+            res = review_proposal(
+                engine=self.engine,
+                qsts_store=self.qsts_store,
+                sc_store=self.sc_store,
+                run_id=run_id,
+                load_scale_min=load_scale_min,
+                load_scale_max=load_scale_max,
+                evening_load_scale=evening_load_scale,
+                check_qsts_soc=check_qsts_soc,
+                check_short_circuit=check_short_circuit,
+                breaker_rating_ka=breaker_rating_ka,
+            )
+            return ToolEnvelope(
+                ok=True,
+                tool="review_proposal",
+                run_id=res["reviewed_run_id"],
+                feeder_id=res["feeder_id"],
+                standard_profile=res["standard_profile"],
+                warnings=[f["detail"] for f in res["flip_conditions"]],
+                data=res,
+            ).model_dump()
+        except Exception as exc:
+            return self._error_envelope("review_proposal", exc)
+
+    # Tool 13: diff_runs (v0.4 reproducible snapshot version diff)
+    def diff_runs(self, run_id_a: str, run_id_b: str) -> dict[str, Any]:
+        try:
+            res = diff_runs(engine=self.engine, run_id_a=run_id_a, run_id_b=run_id_b)
+            return ToolEnvelope(
+                ok=True,
+                tool="diff_runs",
+                run_id=run_id_b,
+                feeder_id=res["feeder_id_b"] if res["feeder_id_a"] == res["feeder_id_b"] else None,
+                data=res,
+            ).model_dump()
+        except Exception as exc:
+            return self._error_envelope("diff_runs", exc)
+
+    def export_evidence_bundle(self, run_ids: list[str]) -> dict[str, Any]:
+        try:
+            bundle = self.store.export_bundle(run_ids)
+            return ToolEnvelope(ok=True, tool="export_evidence_bundle", run_id=run_ids[0], data=bundle).model_dump()
+        except Exception as exc:
+            return self._error_envelope("export_evidence_bundle", exc)
+
+    def import_evidence_bundle(self, bundle: dict[str, Any]) -> dict[str, Any]:
+        try:
+            res = self.store.import_bundle(bundle)
+            return ToolEnvelope(ok=True, tool="import_evidence_bundle", data=res).model_dump()
+        except Exception as exc:
+            return self._error_envelope("import_evidence_bundle", exc)
 
     def get_standard_info(self, profile_id: str) -> dict[str, Any]:
         return load_standard_profile(profile_id).to_summary_dict()

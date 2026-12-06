@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 import math
+from pathlib import Path
+import re
+import sqlite3
 import threading
 import uuid
 from typing import Any
@@ -73,13 +77,57 @@ GRADE_SEVERITY: dict[GradeLevel, int] = {
 
 
 class QSTSStore:
-    """Thread-safe store for immutable 24h QSTS simulation records."""
+    """Thread-safe store for immutable 24h QSTS simulation records (optional SQLite persistence)."""
 
-    def __init__(self) -> None:
+    def __init__(self, persist_path: Path | None = None) -> None:
         self._lock = threading.RLock()
         self._records: dict[str, dict[str, Any]] = {}
         self._order: list[str] = []
         self._counter = 0
+        self.persist_path: Path | None = Path(persist_path).resolve() if persist_path is not None else None
+        if self.persist_path is not None:
+            self._init_sqlite()
+            self._load_from_sqlite()
+
+    def _connect(self) -> sqlite3.Connection:
+        assert self.persist_path is not None
+        self.persist_path.parent.mkdir(parents=True, exist_ok=True)
+        return sqlite3.connect(str(self.persist_path), timeout=10.0)
+
+    def _init_sqlite(self) -> None:
+        conn = self._connect()
+        try:
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS qsts_records (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    qsts_id TEXT UNIQUE NOT NULL,
+                    payload_json TEXT NOT NULL
+                )
+                """
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def _load_from_sqlite(self) -> None:
+        conn = self._connect()
+        try:
+            rows = conn.execute("SELECT qsts_id, payload_json FROM qsts_records ORDER BY seq ASC").fetchall()
+        finally:
+            conn.close()
+        max_num = 0
+        for qid, payload in rows:
+            try:
+                rec = json.loads(payload)
+            except Exception:
+                continue
+            self._records[qid] = rec
+            self._order.append(qid)
+            m = re.match(r"^qsts_(\d+)_", qid)
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+        self._counter = max(max_num, len(self._order))
 
     def next_id(self) -> str:
         with self._lock:
@@ -89,6 +137,16 @@ class QSTSStore:
     def save(self, record: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             qid = record["qsts_id"]
+            if self.persist_path is not None and qid not in self._records:
+                conn = self._connect()
+                try:
+                    conn.execute(
+                        "INSERT OR IGNORE INTO qsts_records (qsts_id, payload_json) VALUES (?, ?)",
+                        (qid, json.dumps(record, ensure_ascii=False)),
+                    )
+                    conn.commit()
+                finally:
+                    conn.close()
             self._records[qid] = record
             if qid not in self._order:
                 self._order.append(qid)
