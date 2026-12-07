@@ -2,21 +2,43 @@
 
 # ⚡ VoltPilot
 
-### 面向配电网 DER 接入初筛、反例复核与教学实验的物理可信 MCP 工作台
-**Physics-Grounded Distribution Grid Screening, Cross-Regime Review & MCP Workbench**
+### 面向 AI Agent 的零许可证 OpenDSS 电力系统 MCP 服务器 & 配电网复核实验台
+**Let any AI agent run real power-grid calculations — zero commercial license, zero hallucinated numbers.**
 
 [![CI](https://github.com/zcsnrgkh8c-ux/VoltPilot/actions/workflows/ci.yml/badge.svg)](https://github.com/zcsnrgkh8c-ux/VoltPilot/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white)](pyproject.toml)
+[![Python 3.10-3.13](https://img.shields.io/badge/Python-3.10--3.13-3776AB?logo=python&logoColor=white)](pyproject.toml)
 [![OpenDSS 确定性物理引擎](https://img.shields.io/badge/物理引擎-OpenDSS-0f766e)](voltpilot/engine.py)
-[![标准 MCP 协议](https://img.shields.io/badge/AI%20协议-MCP%2013%20Tools-6d28d9)](voltpilot/mcp_server.py)
+[![标准 MCP 协议](https://img.shields.io/badge/AI%20协议-MCP%209%20Core%20%2B%20CN%20Pack-6d28d9)](server.json)
+[![测试通过](https://img.shields.io/badge/pytest-52%2F52%20passed-16a34a)](tests/)
 [![中国最新配网国标](https://img.shields.io/badge/国标合规-DL%2FT%202041--2025%20%7C%20GB%2FT%2012325%20%7C%20GB%2FT%2015543-dc2626)](voltpilot/standards_data/)
-[![7 模型实测榜单](https://img.shields.io/badge/7%20模型实测榜单-裸模型%2017%E2%80%9321%25%20%E2%86%92%20VoltPilot%20最高%20100%25%20%7C%2042%2F42%20防幻觉-16a34a)](evals/leaderboard.md)
-[![Eval v2](https://img.shields.io/badge/Eval%20v2%2040%E9%A2%98-4%20%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%2020--22.5%25%20%E2%86%92%20100%25%20%7C%20%2B7.5%25%20Harness-0284c7)](evals/leaderboard_v2.md)
+[![Eval v2](https://img.shields.io/badge/Eval%20v2%2040%E9%A2%98-4%20%E6%A8%A1%E5%9E%8B%E5%AE%9E%E6%B5%8B%2020--22.5%25%20%E2%86%92%20100%25-0284c7)](evals/leaderboard_v2.md)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f59e0b.svg)](LICENSE)
 
-[**🌐 English README**](README.md) · [**📋 产品需求文档 (PRD)**](docs/PRD.md) · [**🧪 Eval v1 (24题)**](evals/cases_v1.jsonl) · [**🧪 Eval v2 (40题)**](evals/cases_v2.jsonl) · [**📄 中文溯源工程报告样例**](docs/assets/sample_audit_report_zh.md)
+[**🌐 English README (Primary)**](README.md) · [**🇨🇳 中国国标与四省电价扩展 (`--cn`)**](docs/cn_localization.md) · [**🧪 Eval v1 (24题)**](evals/cases_v1.jsonl) · [**🧪 Eval v2 (40题)**](evals/cases_v2.jsonl) · [**🧪 Eval v3 硬核 (15题)**](evals/cases_v3_hard.jsonl) · [**📄 中文溯源工程报告样例**](docs/assets/sample_audit_report_zh.md)
 
 </div>
+
+![VoltPilot v0.5 MCP 跨工况反例复核演示](docs/assets/demo_mcp_workflow.gif)
+
+---
+
+## v0.5 重大升级：开箱即用的轻量电力 MCP Server（`uvx voltpilot`）
+
+1. **一行命令秒启，零重依赖臃肿**：核心依赖精简至 5 个轻量包（`dss-python`、`mcp`、`pydantic`、`pyyaml`、`numpy`），`uvx voltpilot --check` 在隔离环境中 300ms 完成安装并收敛求解 IEEE 34；绘图（`[plot]`）、Streamlit 工作台（`[app]`）、独立 Copilot 壳（`[copilot]`）按需安装。
+2. **默认 9 个精简 MCP 核心工具 + `--cn` 扩展**：默认暴露 `load_feeder`、`run_power_flow`、`hosting_capacity`、`short_circuit`、`run_timeseries`、`compare_mitigations`、`review_proposal`、`diff_runs`、`get_evidence`；传入 `--cn` 挂载中国四省分时储能经济性 `estimate_bess_economics` 与 `voltpilot://tariffs`，传入 `--legacy-tools` 兼容全部 v0.4 工具名。
+3. **本地 `.dss` 模型白名单沙箱加载**：支持 `--allow-dir ./models` 读取用户本地 `.dss` 主文件及其同目录 `Redirect` 附属文件，拒绝越界路径与系统命令注入，并在每条错误返回中附带面向 Agent 的 `next_action` 引导。
+4. **去饱和高难度评测集 (`Eval v3`)**：新增 15 道高难度测试题（[`evals/cases_v3_hard.jsonl`](evals/cases_v3_hard.jsonl)），覆盖 IEEE 123 节点不平衡潮流/短路/选址、多步 `review_proposal` 跨工况反例、`diff_runs` 政策归因与 QSTS 耦合广东负收益；全仓 **52/52 pytest 通过**，跨 Windows/macOS/Linux × Python 3.10–3.13 矩阵 CI 与 `Dockerfile` / `server.json` 同步就绪。
+
+```json
+{
+  "mcpServers": {
+    "voltpilot": {
+      "command": "uvx",
+      "args": ["voltpilot", "--cn", "--standard", "cn_dlt2041_2025", "--allow-dir", "./my-dss-models"]
+    }
+  }
+}
+```
 
 ---
 

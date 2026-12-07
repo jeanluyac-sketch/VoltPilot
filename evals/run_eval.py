@@ -28,6 +28,7 @@ CASES_PATH = Path(__file__).parent / "cases_v1.jsonl"
 SUITE_PATHS = {
     "v1": Path(__file__).parent / "cases_v1.jsonl",
     "v2": Path(__file__).parent / "cases_v2.jsonl",
+    "v3": Path(__file__).parent / "cases_v3_hard.jsonl",
 }
 
 
@@ -61,6 +62,47 @@ def execute_ground_truth_case(svc: VoltPilotService, case: dict[str, Any]) -> di
             include_hybrid=include_hybrid,
             capex_cny_per_wh=capex_cny_per_wh,
         )
+
+    if tool == "review_proposal_pipeline":
+        strategy = args.pop("strategy", "oltc_tap")
+        load_scale_min = args.pop("load_scale_min", 0.4)
+        load_scale_max = args.pop("load_scale_max", 1.4)
+        evening_load_scale = args.pop("evening_load_scale", 1.35)
+        check_qsts_soc = args.pop("check_qsts_soc", True)
+        check_short_circuit = args.pop("check_short_circuit", True)
+        hc = svc.evaluate_der_hosting(**args)
+        if not hc["ok"]:
+            return hc
+        cm = svc.compare_mitigations(base_run_id=hc["run_id"], strategies=[strategy])
+        if not cm["ok"]:
+            return cm
+        row = next(r for r in cm["data"]["comparisons"] if r["strategy"] == strategy)
+        return svc.review_proposal(
+            run_id=row["run_id"],
+            load_scale_min=load_scale_min,
+            load_scale_max=load_scale_max,
+            evening_load_scale=evening_load_scale,
+            check_qsts_soc=check_qsts_soc,
+            check_short_circuit=check_short_circuit,
+        )
+
+    if tool == "diff_runs_pipeline":
+        run_a = svc.run_power_flow(**args["run_a"])
+        if not run_a["ok"]:
+            return run_a
+        run_b = svc.run_power_flow(**args["run_b"])
+        if not run_b["ok"]:
+            return run_b
+        return svc.diff_runs(run_id_a=run_a["run_id"], run_id_b=run_b["run_id"])
+
+    if tool == "qsts_economics_pipeline":
+        qsts_args = dict(args["qsts"])
+        econ_args = dict(args["economics"])
+        qsts_res = svc.run_qsts_24h(**qsts_args)
+        if not qsts_res["ok"]:
+            return qsts_res
+        econ_args["qsts_id"] = qsts_res["data"]["qsts_id"]
+        return svc.estimate_bess_economics(**econ_args)
 
     fn = getattr(svc, tool)
     return fn(**args)
@@ -137,6 +179,26 @@ def check_ground_truth_expectations(case: dict[str, Any], result: dict[str, Any]
         w_kw = data.get("weakest_max_green_kw") or 0.0
         if s_kw <= w_kw:
             return False, f"expected strongest_max_green_kw ({s_kw}) > weakest_max_green_kw ({w_kw})"
+    if "review_verdict" in exp and data.get("review_verdict") != exp["review_verdict"]:
+        return False, f"expected review_verdict={exp['review_verdict']}, got {data.get('review_verdict')}"
+    if "min_flip_count" in exp and (data.get("flip_count") or 0) < exp["min_flip_count"]:
+        return False, f"expected flip_count >= {exp['min_flip_count']}, got {data.get('flip_count')}"
+    if "expect_root_cause_contains" in exp:
+        joined = " ".join(data.get("likely_root_causes") or [])
+        if exp["expect_root_cause_contains"] not in joined:
+            return False, f"expected '{exp['expect_root_cause_contains']}' in likely_root_causes: {joined}"
+    if "max_tou_retention_pct" in exp:
+        qc = data.get("qsts_coupled") or {}
+        ivo = qc.get("ideal_vs_obligated") or {}
+        ret = ivo.get("tou_revenue_retention_pct")
+        if ret is None or ret > exp["max_tou_retention_pct"]:
+            return False, f"expected tou_revenue_retention_pct <= {exp['max_tou_retention_pct']}, got {ret}"
+    if "max_obligated_net_wan_cny" in exp:
+        qc = data.get("qsts_coupled") or {}
+        ivo = qc.get("ideal_vs_obligated") or {}
+        net_val = ivo.get("obligated_annual_tou_wan_cny")
+        if net_val is None or net_val > exp["max_obligated_net_wan_cny"]:
+            return False, f"expected obligated_annual_tou_wan_cny <= {exp['max_obligated_net_wan_cny']}, got {net_val}"
 
     return True, "PASS"
 
@@ -389,9 +451,9 @@ def run_compare_llm(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="VoltPilot AI Eval Runner (v1 24-case / v2 40-case)")
+    parser = argparse.ArgumentParser(description="VoltPilot AI Eval Runner (v1 24-case / v2 40-case / v3 15-case hard)")
     parser.add_argument("--mode", choices=["verify-ground-truth", "compare-llm"], default="verify-ground-truth")
-    parser.add_argument("--suite", choices=["v1", "v2"], default="v1")
+    parser.add_argument("--suite", choices=["v1", "v2", "v3"], default="v1")
     parser.add_argument("--cases", default="")
     parser.add_argument("--no-evidence-harness", action="store_true", help="Disable deterministic run_id ledger sync and schema retry for ablation.")
     parser.add_argument("--provider", choices=list(PROVIDER_SHORTCUTS.keys()), default=None)

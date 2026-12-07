@@ -21,16 +21,53 @@ import voltpilot.mcp_server as mcp_mod
 
 
 def test_mcp_server_exposes_all_six_tools_and_standards_resource() -> None:
-    async def _check() -> tuple[list[str], list[str]]:
-        tools = await mcp_mod.mcp.list_tools()
-        resources = await mcp_mod.mcp.list_resources()
-        report_tool = next(tool for tool in tools if tool.name == "generate_audit_report")
+    async def _check() -> tuple[list[str], list[str], list[str], list[str], list[str]]:
+        # 1. Default v0.5 lean global surface (9 core tools)
+        default_server, _ = mcp_mod.build_mcp_server(persist_ledger=False)
+        tools = await default_server.list_tools()
+        resources = await default_server.list_resources()
+
+        # 2. --cn opt-in surface (+ estimate_bess_economics + voltpilot://tariffs)
+        cn_server, _ = mcp_mod.build_mcp_server(include_cn=True, persist_ledger=False)
+        cn_tools = await cn_server.list_tools()
+        cn_resources = await cn_server.list_resources()
+
+        # 3. --legacy-tools compatibility surface (retains v0.4 tool names & schemas)
+        legacy_server, _ = mcp_mod.build_mcp_server(include_legacy_tools=True, persist_ledger=False)
+        legacy_tools = await legacy_server.list_tools()
+        report_tool = next(tool for tool in legacy_tools if tool.name == "generate_audit_report")
         schema = getattr(report_tool, "input_schema", None) or report_tool.inputSchema
         assert schema["properties"]["include_plots"]["type"] == "boolean"
-        return [t.name for t in tools], [str(r.uri) for r in resources]
 
-    tool_names, resource_uris = asyncio.run(_check())
-    expected_tools = {
+        return (
+            [t.name for t in tools],
+            [str(r.uri) for r in resources],
+            [t.name for t in cn_tools],
+            [str(r.uri) for r in cn_resources],
+            [t.name for t in legacy_tools],
+        )
+
+    tool_names, resource_uris, cn_tool_names, cn_resource_uris, legacy_tool_names = asyncio.run(_check())
+    expected_core_tools = {
+        "load_feeder",
+        "run_power_flow",
+        "hosting_capacity",
+        "short_circuit",
+        "run_timeseries",
+        "compare_mitigations",
+        "review_proposal",
+        "diff_runs",
+        "get_evidence",
+    }
+    assert expected_core_tools == set(tool_names)
+    assert "voltpilot://standards" in resource_uris
+    assert "voltpilot://feeders" in resource_uris
+    assert "voltpilot://tariffs" not in resource_uris
+
+    assert expected_core_tools | {"estimate_bess_economics"} == set(cn_tool_names)
+    assert "voltpilot://tariffs" in cn_resource_uris
+
+    legacy_v04_tools = {
         "load_feeder",
         "run_power_flow",
         "evaluate_der_hosting",
@@ -45,9 +82,7 @@ def test_mcp_server_exposes_all_six_tools_and_standards_resource() -> None:
         "review_proposal",
         "diff_runs",
     }
-    assert expected_tools == set(tool_names)
-    assert "voltpilot://standards" in resource_uris
-    assert "voltpilot://tariffs" in resource_uris
+    assert legacy_v04_tools.issubset(set(legacy_tool_names))
 
     # Direct MCP tool call sanity check
     res = mcp_mod.load_feeder("cn_10kv_demo")

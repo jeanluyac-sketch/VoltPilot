@@ -18,11 +18,17 @@ _FORBIDDEN_DSS_CMD = re.compile(
     re.IGNORECASE,
 )
 _REDIRECT_CMD = re.compile(r"^\s*(?:redirect|compile)\s+(.+?)\s*$", re.IGNORECASE)
+_BUSCOORDS_CMD = re.compile(r"^\s*buscoords\s+(.+?)\s*$", re.IGNORECASE)
 _MAX_DSS_BYTES = 2 * 1024 * 1024  # 2 MB per file
+_MAX_LOCAL_COMPANION_FILES = 32
 
 
 class DSSSandboxError(ValueError):
     """Raised when an uploaded `.dss` script violates sandbox security rules."""
+
+
+class LocalPathNotAllowedError(PermissionError):
+    """Raised when a requested local `.dss` file is outside authorized directories."""
 
 
 @dataclass(frozen=True)
@@ -214,6 +220,124 @@ def unregister_custom_feeder(feeder_id: str) -> None:
         return
     with _REGISTRY_LOCK:
         FEEDER_REGISTRY.pop(key, None)
+
+
+def derive_feeder_id_from_path(master_path: Path) -> str:
+    """Derive a valid custom feeder_id from a local `.dss` file path."""
+    stem = master_path.stem.lower()
+    if stem in ("master", "main", "circuit"):
+        stem = master_path.parent.name.lower() or "local_feeder"
+    cleaned = re.sub(r"[^a-z0-9_-]+", "_", stem).strip("_-")
+    if not cleaned or not cleaned[0].isalnum():
+        cleaned = f"local_{cleaned or 'feeder'}"
+    if len(cleaned) < 3:
+        cleaned = f"local_{cleaned}"
+    if cleaned in BUILTIN_FEEDER_IDS:
+        cleaned = f"local_{cleaned}"
+    return cleaned[:40]
+
+
+def _extract_relative_references(content: str) -> tuple[list[str], list[str]]:
+    """Return (dss_redirects, buscoords_files) referenced inside a sandbox-validated script."""
+    redirects: list[str] = []
+    buscoords: list[str] = []
+    for raw_line in content.splitlines():
+        line = raw_line.split("!", 1)[0].split("//", 1)[0].strip()
+        if not line:
+            continue
+        m = _REDIRECT_CMD.match(line)
+        if m:
+            target = m.group(1).strip().strip('"').strip("'").split()[0]
+            redirects.append(target)
+            continue
+        mb = _BUSCOORDS_CMD.match(line)
+        if mb:
+            target = mb.group(1).strip().strip('"').strip("'").split()[0]
+            buscoords.append(target)
+    return redirects, buscoords
+
+
+def collect_local_dss_files(
+    dss_path: str | Path,
+    allowed_dirs: list[Path] | tuple[Path, ...],
+) -> tuple[Path, str, dict[str, str]]:
+    """Safely read a local `.dss` master file and its same-folder relative dependencies.
+
+    Enforces:
+    - Explicit directory allow-list (`allowed_dirs` must be non-empty)
+    - Resolved-path containment inside an allowed directory (blocks symlink/path escapes)
+    - Full `validate_dss_script` sandbox validation on the master and every redirected file
+    """
+    resolved_roots = [Path(d).expanduser().resolve() for d in allowed_dirs]
+    if not resolved_roots:
+        raise LocalPathNotAllowedError(
+            "Local .dss loading is disabled by default. Launch VoltPilot with --allow-dir <folder> "
+            "(or set VOLTPILOT_ALLOW_DIRS) to authorize reading local OpenDSS models."
+        )
+
+    master = Path(dss_path).expanduser().resolve()
+    if not any(master.is_relative_to(root) for root in resolved_roots):
+        raise LocalPathNotAllowedError(
+            f"Path '{dss_path}' is outside authorized --allow-dir directories."
+        )
+    if not master.is_file():
+        raise FileNotFoundError(f"Local OpenDSS file not found: '{dss_path}'.")
+    if master.suffix.lower() != ".dss":
+        raise DSSSandboxError(f"Expected a .dss file, got '{master.name}'.")
+
+    base_dir = master.parent.resolve()
+    master_content = master.read_text(encoding="utf-8", errors="replace")
+    validate_dss_script(master_content, master.name)
+
+    extra_files: dict[str, str] = {}
+    queue: list[str] = []
+    redirects, buscoords = _extract_relative_references(master_content)
+    queue.extend(redirects)
+
+    def _safe_companion(rel_name: str, *, validate_as_dss: bool) -> str | None:
+        if (
+            ".." in rel_name
+            or "/" in rel_name
+            or "\\" in rel_name
+            or re.match(r"^[A-Za-z]:", rel_name)
+        ):
+            raise DSSSandboxError(
+                f"Companion reference '{rel_name}' must be a flat filename in the same folder as '{master.name}'."
+            )
+        if rel_name in extra_files or rel_name == master.name:
+            return None
+        if len(extra_files) >= _MAX_LOCAL_COMPANION_FILES:
+            raise DSSSandboxError(
+                f"Exceeded maximum companion file limit ({_MAX_LOCAL_COMPANION_FILES}) for local feeder."
+            )
+        candidate = (base_dir / rel_name).resolve()
+        if not candidate.is_relative_to(base_dir) or not any(
+            candidate.is_relative_to(root) for root in resolved_roots
+        ):
+            raise DSSSandboxError(f"Companion file '{rel_name}' escapes authorized feeder directory.")
+        if not candidate.is_file():
+            raise FileNotFoundError(f"Referenced companion file '{rel_name}' not found next to '{master.name}'.")
+        text = candidate.read_text(encoding="utf-8", errors="replace")
+        if len(text.encode("utf-8", errors="ignore")) > _MAX_DSS_BYTES:
+            raise DSSSandboxError(f"Companion file '{rel_name}' exceeds 2 MB safety limit.")
+        if validate_as_dss:
+            validate_dss_script(text, rel_name)
+        extra_files[rel_name] = text
+        return text
+
+    for bc in buscoords:
+        _safe_companion(bc, validate_as_dss=False)
+
+    while queue:
+        ref = queue.pop(0)
+        text = _safe_companion(ref, validate_as_dss=True)
+        if text is not None:
+            sub_redirs, sub_bcs = _extract_relative_references(text)
+            queue.extend(sub_redirs)
+            for bc in sub_bcs:
+                _safe_companion(bc, validate_as_dss=False)
+
+    return master, master_content, extra_files
 
 
 def list_feeders() -> list[str]:

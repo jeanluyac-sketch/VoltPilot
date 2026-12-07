@@ -147,5 +147,6 @@ class ToolEnvelope(BaseModel):
     standard_profile: str | None = None
     error_code: str | None = None
     error_message: str | None = None
+    next_action: str | None = None
     warnings: list[str] = Field(default_factory=list)
     data: dict[str, Any] = Field(default_factory=dict)

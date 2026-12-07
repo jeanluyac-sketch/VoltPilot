@@ -993,7 +993,7 @@ class OpenDSSEngine:
             assumptions.append(std.disclaimer)
 
         feeder_hash: str | None = None
-        if save_snapshot and spec.master_dss.is_file():
+        if spec.master_dss.is_file():
             feeder_hash = sha256(spec.master_dss.read_bytes()).hexdigest()[:16]
 
         snapshot = RunSnapshot(

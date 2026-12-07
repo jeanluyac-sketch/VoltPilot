@@ -1,0 +1,13 @@
+# VoltPilot Interactive Tutorials / 交互式教学案例 (`examples/`)
+
+Every notebook below runs real OpenDSS simulations via `VoltPilotService` and opens directly in Google Colab (zero commercial licenses required).
+
+| # | Notebook (EN / 中文) | Open in Colab |
+| --- | --- | --- |
+| 01 | [01. AC Power Flow Basics: Voltage Profiles & Losses](01_power_flow_basics.ipynb)<br>_潮流计算入门：电压分布与网损_ | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zcsnrgkh8c-ux/VoltPilot/blob/main/examples/01_power_flow_basics.ipynb) |
+| 02 | [02. PV Hosting Capacity: Binary Search & Feeder Bus Ranking](02_pv_hosting_capacity.ipynb)<br>_光伏接入容量：二分法边界搜索与全馈线选址_ | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zcsnrgkh8c-ux/VoltPilot/blob/main/examples/02_pv_hosting_capacity.ipynb) |
+| 03 | [03. Overvoltage Governance: Multi-Objective OLTC vs. Volt-Var vs. BESS vs. Hybrid](03_overvoltage_mitigation.ipynb)<br>_过电压治理：OLTC / 无功 / 储能 / 联合最小配储多目标比选_ | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zcsnrgkh8c-ux/VoltPilot/blob/main/examples/03_overvoltage_mitigation.ipynb) |
+| 04 | [04. 24-Hour QSTS Simulation: Midday Compliance vs. Full-Day SOC Saturation](04_qsts_24h_timeseries.ipynb)<br>_24h 时序仿真：中午合格不等于全天合格_ | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zcsnrgkh8c-ux/VoltPilot/blob/main/examples/04_qsts_24h_timeseries.ipynb) |
+| 05 | [05. Short-Circuit Screening, Breaker Margin & Grid Strength (SCR)](05_short_circuit_and_scr.ipynb)<br>_短路电流、开关遮断裕度与短路比（SCR）校核_ | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zcsnrgkh8c-ux/VoltPilot/blob/main/examples/05_short_circuit_and_scr.ipynb) |
+| 06 | [06. Coupled QSTS -> BESS Economics: When Voltage Governance Destroys Arbitrage](06_bess_economics_coupled_qsts.ipynb)<br>_储能经济性：调压义务与分时套利的冲突（四省电价实测）_ | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zcsnrgkh8c-ux/VoltPilot/blob/main/examples/06_bess_economics_coupled_qsts.ipynb) |
+| 07 | [07. Grounding AI Agents Safely: Cross-Regime Falsification & Evidence Ledger](07_ai_agent_falsification_and_evidence.ipynb)<br>_让 AI 安全地做电力计算：跨工况反例复核、diff_runs 与防篡改证据链_ | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/zcsnrgkh8c-ux/VoltPilot/blob/main/examples/07_ai_agent_falsification_and_evidence.ipynb) |

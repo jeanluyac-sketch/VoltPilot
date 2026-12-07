@@ -1,4 +1,4 @@
-"""Unified 13-tool VoltPilotService facade shared by MCP Server, Streamlit UI, Copilot, and AI Evals."""
+"""Unified VoltPilotService facade shared by MCP Server, Streamlit UI, Copilot, and AI Evals."""
 
 from __future__ import annotations
 
@@ -16,9 +16,17 @@ from voltpilot.economics import (
     load_tariff_profile,
 )
 from voltpilot.engine import OpenDSSEngine, RunStore, SimulationError
-from voltpilot.feeders.registry import DSSSandboxError, register_custom_feeder, unregister_custom_feeder
+from voltpilot.feeders.registry import (
+    DSSSandboxError,
+    LocalPathNotAllowedError,
+    collect_local_dss_files,
+    derive_feeder_id_from_path,
+    get_feeder_spec,
+    list_feeders,
+    register_custom_feeder,
+    unregister_custom_feeder,
+)
 from voltpilot.governance import compare_mitigations, evaluate_der_hosting, scan_feeder_hosting_map
-from voltpilot.plotting import plot_grid_diagnostics
 from voltpilot.reporting import generate_audit_report
 from voltpilot.review import diff_runs, review_proposal
 from voltpilot.schemas import DERModification, MitigationObjective, MitigationStrategy, ToolEnvelope
@@ -27,11 +35,65 @@ from voltpilot.standards import list_standard_profiles, load_standard_profile, s
 from voltpilot.timeseries import QSTSStore, run_qsts_24h
 
 
-class VoltPilotService:
-    """High-level deterministic façade implementing VoltPilot v0.4 tool contracts."""
+_NEXT_ACTION_HINTS: dict[str, str] = {
+    "INVALID_BUS": (
+        "Call load_feeder(feeder_id=...) first to inspect verified bus names and phase counts, "
+        "then retry with a valid bus name."
+    ),
+    "PHASE_MISMATCH": (
+        "Inspect the bus's available phases via load_feeder(feeder_id=...) and either pass "
+        "phases=1 with an existing node_phase or select a 3-phase bus."
+    ),
+    "NON_CONVERGED": (
+        "Reduce target_kw or extreme load_scale, or call hosting_capacity(feeder_id=..., bus_name=...) "
+        "to locate the maximum convergent boundary."
+    ),
+    "INVALID_RUN_ID": (
+        "Call get_evidence(action='list') to inspect stored run_ids, or run run_power_flow / "
+        "hosting_capacity first to create a verified snapshot."
+    ),
+    "NO_SIMULATION_EVIDENCE": (
+        "Run at least one physics simulation (run_power_flow, hosting_capacity, or compare_mitigations) "
+        "and pass its returned run_id(s)."
+    ),
+    "DSS_SANDBOX_VIOLATION": (
+        "Remove forbidden OpenDSS shell/export directives or parent-directory ('..') references from "
+        "the .dss script and retry."
+    ),
+    "LOCAL_PATH_NOT_ALLOWED": (
+        "Start VoltPilot with --allow-dir <directory> (or set VOLTPILOT_ALLOW_DIRS) to authorize "
+        "reading local .dss files from that folder, or pass master_dss_content inline."
+    ),
+    "OPTIONAL_DEPENDENCY_MISSING": (
+        "Install optional plotting dependencies with: pip install \"voltpilot[plot]\""
+    ),
+    "INVALID_STANDARD_PROFILE": (
+        "Read resource voltpilot://standards or pass one of: us_ansi_c84_1, cn_dlt2041_2025, cn_dlt2041_2019."
+    ),
+    "INVALID_TARIFF_PROFILE": (
+        "Read resource voltpilot://tariffs or pass one of: zhejiang_10kv, guangdong_10kv, jiangsu_10kv, yunnan_10kv."
+    ),
+    "INVALID_PROVENANCE": (
+        "Each param_provenance value must be one of: 'measured', 'assumed', or 'default'."
+    ),
+    "VALIDATION_ERROR": (
+        "Check error_message for invalid argument names or ranges; call load_feeder() to inspect available feeders."
+    ),
+}
 
-    def __init__(self, output_dir: Path | None = None, *, persist_ledger: bool = True) -> None:
+
+class VoltPilotService:
+    """High-level deterministic facade implementing VoltPilot v0.5 tool contracts."""
+
+    def __init__(
+        self,
+        output_dir: Path | None = None,
+        *,
+        persist_ledger: bool = True,
+        allowed_dirs: list[Path] | tuple[Path, ...] | None = None,
+    ) -> None:
         self.output_dir = (output_dir or Path("outputs")).resolve()
+        self.allowed_dirs: tuple[Path, ...] = tuple(Path(d).expanduser().resolve() for d in (allowed_dirs or ()))
         ledger_dir = self.output_dir / "ledger" if persist_ledger else None
         self.store = RunStore(persist_path=ledger_dir / "voltpilot_runs.sqlite" if ledger_dir else None)
         self.qsts_store = QSTSStore(persist_path=ledger_dir / "voltpilot_qsts.sqlite" if ledger_dir else None)
@@ -43,38 +105,114 @@ class VoltPilotService:
         self._last_qsts_id: str | None = None
         self._plot_sources: dict[str, frozenset[str]] = {}
 
-    def _error_envelope(self, tool: str, err: Exception, feeder_id: str | None = None, standard_profile: str | None = None) -> dict[str, Any]:
+    def _error_envelope(
+        self,
+        tool: str,
+        err: Exception,
+        feeder_id: str | None = None,
+        standard_profile: str | None = None,
+    ) -> dict[str, Any]:
         if isinstance(err, SimulationError):
+            code = err.code
             env = ToolEnvelope(
                 ok=False,
                 tool=tool,
                 feeder_id=feeder_id,
                 standard_profile=standard_profile,
-                error_code=err.code,
+                error_code=code,
                 error_message=err.message,
+                next_action=_NEXT_ACTION_HINTS.get(code),
                 data=err.details,
             )
-        elif isinstance(err, DSSSandboxError):
+        elif isinstance(err, LocalPathNotAllowedError):
+            code = "LOCAL_PATH_NOT_ALLOWED"
             env = ToolEnvelope(
                 ok=False,
                 tool=tool,
                 feeder_id=feeder_id,
                 standard_profile=standard_profile,
-                error_code="DSS_SANDBOX_VIOLATION",
+                error_code=code,
                 error_message=str(err),
+                next_action=_NEXT_ACTION_HINTS[code],
+                data={},
+            )
+        elif isinstance(err, DSSSandboxError):
+            code = "DSS_SANDBOX_VIOLATION"
+            env = ToolEnvelope(
+                ok=False,
+                tool=tool,
+                feeder_id=feeder_id,
+                standard_profile=standard_profile,
+                error_code=code,
+                error_message=str(err),
+                next_action=_NEXT_ACTION_HINTS[code],
                 data={},
             )
         else:
+            code = "VALIDATION_ERROR"
             env = ToolEnvelope(
                 ok=False,
                 tool=tool,
                 feeder_id=feeder_id,
                 standard_profile=standard_profile,
-                error_code="VALIDATION_ERROR",
+                error_code=code,
                 error_message=str(err),
+                next_action=_NEXT_ACTION_HINTS[code],
                 data={},
             )
         return env.model_dump()
+
+    def list_feeders_catalog(self) -> dict[str, Any]:
+        """Return metadata for all built-in and custom feeders plus available standards."""
+        feeders = [get_feeder_spec(fid).to_dict() for fid in list_feeders()]
+        return ToolEnvelope(
+            ok=True,
+            tool="load_feeder",
+            data={
+                "feeders": feeders,
+                "available_standards": list_standard_profiles(),
+                "local_dss_allowed_dirs": [str(d) for d in self.allowed_dirs],
+            },
+        ).model_dump()
+
+    def get_feeder_default_standard(self, feeder_id: str, fallback: str = "us_ansi_c84_1") -> str:
+        try:
+            return get_feeder_spec(feeder_id).default_standard
+        except Exception:
+            return fallback
+
+    def load_local_feeder(
+        self,
+        dss_path: str,
+        *,
+        feeder_id: str | None = None,
+        name: str | None = None,
+        nominal_kv: float = 12.47,
+        frequency_hz: float = 60.0,
+        substation_rated_kva: float = 5000.0,
+        default_standard: str = "us_ansi_c84_1",
+    ) -> dict[str, Any]:
+        """Load, sandbox-validate, register, and solve a local `.dss` feeder inside allowed_dirs."""
+        try:
+            master, master_content, extra_files = collect_local_dss_files(dss_path, self.allowed_dirs)
+            fid = (feeder_id or derive_feeder_id_from_path(master)).strip().lower()
+            res = self.register_custom_feeder(
+                feeder_id=fid,
+                master_dss_content=master_content,
+                name=name or f"Local Feeder ({master.name})",
+                nominal_kv=nominal_kv,
+                frequency_hz=frequency_hz,
+                substation_rated_kva=substation_rated_kva,
+                default_standard=default_standard,
+                extra_files=extra_files,
+            )
+            if res["ok"]:
+                res["tool"] = "load_feeder"
+                res["data"]["source_path"] = str(master)
+                res["data"]["companion_files"] = sorted(extra_files.keys())
+            return res
+        except Exception as exc:
+            return self._error_envelope("load_feeder", exc, feeder_id=feeder_id, standard_profile=default_standard)
 
     # Tool 1: load_feeder
     def load_feeder(self, feeder_id: str = "cn_10kv_demo") -> dict[str, Any]:
@@ -126,6 +264,7 @@ class VoltPilotService:
                 standard_profile=snap.standard_profile,
                 error_code=None if snap.converged else "NON_CONVERGED",
                 error_message=None if snap.converged else "潮流计算未收敛或出现严重电压崩溃，请检查注入容量/负荷倍率。",
+                next_action=None if snap.converged else _NEXT_ACTION_HINTS["NON_CONVERGED"],
                 warnings=warnings,
                 data={
                     "run_id": snap.run_id,
@@ -189,6 +328,7 @@ class VoltPilotService:
                 standard_profile=res["standard_profile"],
                 error_code=None if primary_converged else "NON_CONVERGED",
                 error_message=None if primary_converged else f"目标接入容量 {target_kw} kW 导致潮流未收敛或崩溃。",
+                next_action=None if primary_converged else _NEXT_ACTION_HINTS["NON_CONVERGED"],
                 warnings=warnings,
                 data=res,
             ).model_dump()
@@ -235,6 +375,17 @@ class VoltPilotService:
         qsts_id: str | None = None,
     ) -> dict[str, Any]:
         try:
+            try:
+                from voltpilot.plotting import plot_grid_diagnostics as _render_plot
+            except ImportError as exc:
+                raise SimulationError(
+                    code="OPTIONAL_DEPENDENCY_MISSING",
+                    message=(
+                        "Diagnostic plotting requires optional plotting packages (matplotlib/plotly). "
+                        'Install them with: pip install "voltpilot[plot]"'
+                    ),
+                ) from exc
+
             hosting_result = None
             qsts_record = None
             if plot_type == "hosting_curve":
@@ -246,7 +397,7 @@ class VoltPilotService:
                     target_qid = qsts_id or self._last_qsts_id
                 qsts_record = self.qsts_store.require(target_qid) if target_qid else None
 
-            res = plot_grid_diagnostics(
+            res = _render_plot(
                 engine=self.engine,
                 run_ids=run_ids or [],
                 plot_type=plot_type,
@@ -607,6 +758,8 @@ class VoltPilotService:
 
     def export_evidence_bundle(self, run_ids: list[str]) -> dict[str, Any]:
         try:
+            if not run_ids:
+                raise SimulationError(code="NO_SIMULATION_EVIDENCE", message="Provide at least one run_id to export.")
             bundle = self.store.export_bundle(run_ids)
             return ToolEnvelope(ok=True, tool="export_evidence_bundle", run_id=run_ids[0], data=bundle).model_dump()
         except Exception as exc:
@@ -618,6 +771,108 @@ class VoltPilotService:
             return ToolEnvelope(ok=True, tool="import_evidence_bundle", data=res).model_dump()
         except Exception as exc:
             return self._error_envelope("import_evidence_bundle", exc)
+
+    def get_evidence(
+        self,
+        action: str = "list",
+        run_ids: list[str] | None = None,
+        language: str = "en",
+        export_html: bool = False,
+        include_plots: bool = False,
+    ) -> dict[str, Any]:
+        """Inspect the SQLite evidence ledger, generate an audit report, or export a SHA-256 bundle."""
+        try:
+            act = action.strip().lower()
+            if act == "list":
+                snaps = self.store.list_snapshots()
+                rows = [
+                    {
+                        "run_id": s.run_id,
+                        "timestamp_utc": s.timestamp_utc,
+                        "feeder_id": s.feeder_id,
+                        "feeder_sha256": s.feeder_sha256,
+                        "standard_profile": s.standard_profile,
+                        "label": s.label,
+                        "load_scale": s.load_scale,
+                        "converged": s.converged,
+                        "grade": s.compliance.grade if s.compliance else "UNKNOWN",
+                        "v_min_pu": s.metrics.v_min_pu,
+                        "v_max_pu": s.metrics.v_max_pu,
+                        "losses_kw": s.metrics.losses_kw,
+                    }
+                    for s in snaps
+                ]
+                return ToolEnvelope(
+                    ok=True,
+                    tool="get_evidence",
+                    data={
+                        "action": "list",
+                        "count": len(rows),
+                        "persist_path": str(self.store.persist_path) if self.store.persist_path else None,
+                        "snapshots": rows,
+                        "qsts_ids": self.qsts_store.list_ids(),
+                    },
+                ).model_dump()
+
+            if act == "inspect":
+                if not run_ids:
+                    raise SimulationError(
+                        code="NO_SIMULATION_EVIDENCE",
+                        message="Provide run_ids=[...] to inspect stored snapshots.",
+                    )
+                snaps = [self.store.require(rid) for rid in run_ids]
+                return ToolEnvelope(
+                    ok=True,
+                    tool="get_evidence",
+                    run_id=snaps[0].run_id,
+                    feeder_id=snaps[0].feeder_id,
+                    standard_profile=snaps[0].standard_profile,
+                    data={
+                        "action": "inspect",
+                        "snapshots": [
+                            {
+                                "run_id": s.run_id,
+                                "timestamp_utc": s.timestamp_utc,
+                                "feeder_id": s.feeder_id,
+                                "feeder_sha256": s.feeder_sha256,
+                                "standard_profile": s.standard_profile,
+                                "label": s.label,
+                                "load_scale": s.load_scale,
+                                "modifications": [m.model_dump() for m in s.modifications],
+                                "mitigation_applied": s.mitigation_applied,
+                                "mitigation_params": s.mitigation_params,
+                                "param_provenance": s.param_provenance,
+                                "converged": s.converged,
+                                "metrics": s.metrics.model_dump(),
+                                "compliance": s.compliance.model_dump() if s.compliance else None,
+                                "assumptions": s.assumptions,
+                            }
+                            for s in snaps
+                        ],
+                    },
+                ).model_dump()
+
+            if act == "report":
+                res = self.generate_audit_report(
+                    run_ids=run_ids or [],
+                    language=language,
+                    include_plots=include_plots,
+                    export_html=export_html,
+                )
+                res["tool"] = "get_evidence"
+                return res
+
+            if act == "export_bundle":
+                res = self.export_evidence_bundle(run_ids or [])
+                res["tool"] = "get_evidence"
+                return res
+
+            raise SimulationError(
+                code="VALIDATION_ERROR",
+                message=f"Unsupported action '{action}'. Use one of: list, inspect, report, export_bundle.",
+            )
+        except Exception as exc:
+            return self._error_envelope("get_evidence", exc)
 
     def get_standard_info(self, profile_id: str) -> dict[str, Any]:
         return load_standard_profile(profile_id).to_summary_dict()
